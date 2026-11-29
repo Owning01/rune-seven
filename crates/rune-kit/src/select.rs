@@ -262,9 +262,10 @@ impl Select {
         // (Windows 7 paints it white), which would leave an invalid trigger with no edge.
         let danger = crate::text_input::danger_ink(k);
         let (label, ink) = match &self.current {
-            Some(v) => (v.clone(), if red { danger } else { c.text_base }),
-            None => (self.placeholder.clone(), if red { danger } else { c.text_faint }),
+            Some(v) => (v.clone(), if disabled { c.text_faint } else if red { danger } else { c.text_base }),
+            None => (self.placeholder.clone(), if red { danger } else { c.text_faint })
         };
+        let glyph_ink = if disabled { c.icon_faint } else { c.icon_muted };
         let chevron: &'static Icon = if self.open { k.glyph.chevron_up } else { k.glyph.chevron_down };
         // Named for what it chooses, its value the chosen option; the text and chevron inside
         // show the same.
@@ -293,24 +294,39 @@ impl Select {
                     .gap(4.0)
                     .radius(k.radius.sm)
                     .child(text(label).key("value").font(font).color(ink).truncate().a11y_hidden())
-                    .child(icon(chevron, 16.0).key("chevron").color(c.icon_muted).a11y_hidden());
-                if hover {
-                    t = t.fill(c.hover);
-                } else if self.state == State::Pressed {
-                    t = t.fill(c.pressed);
-                } else if !disabled {
-                    t = t.hover(c.hover).press(press_over(c.hover, c.pressed));
+                    .child(icon(chevron, 16.0).key("chevron").color(glyph_ink).a11y_hidden());
+                // Inline has no bezel at rest. A disabled one goes back to the bare surface with
+                // faint ink, not the grey well a field takes: on the page the well and a hover
+                // wash land on the same level, so a fill would make the two states look alike.
+                if !disabled {
+                    if hover {
+                        t = t.fill(c.hover);
+                    } else if self.state == State::Pressed {
+                        t = t.fill(c.pressed);
+                    } else {
+                        t = t.hover(c.hover).press(press_over(c.hover, c.pressed));
+                    }
                 }
                 t
             }
             SelectAppearance::Field => {
+                let open_or_hover = self.open || self.state == State::Hover;
+                let fill = if disabled {
+                    c.surface_disabled
+                } else if open_or_hover {
+                    over(c.hover, c.bg_base)
+                } else if self.state == State::Pressed {
+                    over(c.pressed, c.bg_base)
+                } else {
+                    c.bg_base
+                };
                 let mut t = trigger
                     .w(self.width)
                     .h(28.0)
                     .pr(6.0)
                     .gap(8.0)
                     .radius(k.radius.md)
-                    .fill(if self.open || self.state == State::Hover { over(c.hover, c.bg_base) } else { c.bg_base })
+                    .fill(fill)
                     .gradient(k.light(0.02), k.light(0.0))
                     .child(
                         row()
@@ -324,28 +340,232 @@ impl Select {
                     .child(
                         el().size(20.0, 20.0)
                             .center()
-                            .child(icon(chevron, 16.0).key("chevron").color(c.icon_muted))
+                            .child(icon(chevron, 16.0).key("chevron").color(glyph_ink))
                             .a11y_hidden(),
                     );
-                if self.invalid && !disabled {
+                if disabled {
+                    return t.border(1.0, c.border_disabled);
+                }
+                if self.invalid {
                     t = t.outline(1.0, 0.0, danger);
                 } else if self.state == State::Focus && !self.open {
                     t = t.outline(1.0, 0.0, c.border_focus);
                 } else {
                     t = shadows(k, t, &k.elevation.button_neutral);
                     if self.state == State::Rest && !self.open {
-                        t = t.hover(c.hover);
+                        t = t.hover(c.hover).press(press_over(c.hover, c.pressed));
                     }
                 }
                 t
             }
         };
         if disabled {
-            return trigger.dim(0.5);
+            return trigger;
         }
         if let Some(f) = self.toggle.take() {
             trigger = f(trigger);
         }
         trigger
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use rune::{Color, Cx, El, Env, Key, KeyEvent, Mods, Runtime, col};
+
+    use super::*;
+    use crate::TextInput;
+
+    #[derive(Default)]
+    struct App {
+        open: bool,
+        off: bool,
+        chose: usize,
+        closed: usize,
+        focus: String,
+    }
+
+    const FRUITS: [&str; 3] = ["Apple", "Pear", "Plum"];
+
+    fn view(s: &App, _: &mut Cx<App>) -> El {
+        let k = Kit::win7(false);
+        let mut layer = Vec::new();
+        let select = Select::new("fruit", &FRUITS)
+            .current(Some("Pear"))
+            .label("Fruit")
+            .appearance(SelectAppearance::Field)
+            .open(s.open)
+            .disabled(s.off)
+            .on_toggle(|s: &mut App| s.open = !s.open)
+            .on_close(|s: &mut App| {
+                s.open = false;
+                s.closed += 1;
+            })
+            .on_choose(|s: &mut App, v: &str, _| {
+                s.chose += 1;
+                s.focus = v.to_owned();
+                s.open = false;
+            })
+            .build(&k, &mut layer);
+        crate::root(
+            col().w(360.0).gap(8.0).items_start().child(select).child(
+                TextInput::new(&rune::TextEdit::default()).label("After").width(None).build(&k).key("after"),
+            ),
+            layer,
+        )
+    }
+
+    fn mounted(app: App) -> Runtime<App> {
+        let mut rt = Runtime::new(app, view, (400.0, 300.0), Env::new(true, 1.0));
+        rt.frame(0.0);
+        rt.frame(1.0 / 60.0);
+        rt
+    }
+
+    fn at<S>(rt: &Runtime<S>, key: &str) -> Option<rune::ElementInfo> {
+        rt.elements().into_iter().find(|e| e.key.as_deref() == Some(key))
+    }
+
+    fn key(rt: &mut Runtime<App>, k: Key, mods: Mods) {
+        rt.key(KeyEvent { key: k, mods });
+        rt.frame(0.0);
+        rt.frame(1.0 / 60.0);
+    }
+
+    fn levels(a: Color, b: Color) -> i32 {
+        let byte = |v: f32| (rune::color::srgb_encode(v) * 255.0).round() as i32;
+        [a.r, a.g, a.b].into_iter().zip([b.r, b.g, b.b]).map(|(x, y)| (byte(x) - byte(y)).abs()).max().unwrap_or(0)
+    }
+
+    #[test]
+    fn escape_closes_an_open_select_and_chooses_nothing() {
+        let mut rt = mounted(App { open: true, ..App::default() });
+        assert!(at(&rt, "fruit-content").is_some(), "the listbox is mounted while open");
+        key(&mut rt, Key::Escape, Mods::default());
+        assert_eq!(rt.state.closed, 1, "Escape asked the app to close it");
+        assert_eq!(rt.state.chose, 0, "and chose nothing");
+        assert!(!rt.state.open);
+        assert!(
+            at(&rt, "fruit-content").map_or(true, |e| e.exiting),
+            "the listbox is on its way out"
+        );
+    }
+
+    #[test]
+    fn a_disabled_select_is_not_focusable_and_opens_nothing() {
+        let mut rt = mounted(App { off: true, open: true, ..App::default() });
+        let trigger = at(&rt, "fruit-trigger").unwrap_or_else(|| panic!("no trigger"));
+        assert!(!trigger.focusable, "a disabled trigger leaves the tab order");
+        assert!(at(&rt, "fruit-content").is_none(), "and mounts no listbox");
+        let (x, y) = (trigger.rect[0] + trigger.rect[2] * 0.5, trigger.rect[1] + trigger.rect[3] * 0.5);
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(0.0);
+        assert!(rt.state.open, "a press on it ran no toggle: the app's state is what it was");
+        key(&mut rt, Key::Escape, Mods::default());
+        assert_eq!(rt.state.closed, 0, "and it holds no keyboard");
+    }
+
+    struct One {
+        appearance: SelectAppearance,
+        state: State,
+    }
+
+    fn one(s: &One, _: &mut Cx<One>) -> El {
+        let k = Kit::win7(false);
+        let mut layer = Vec::new();
+        col().w(320.0).child(
+            Select::new("state", &FRUITS)
+                .current(Some("Pear"))
+                .appearance(s.appearance)
+                .state(s.state)
+                .build(&k, &mut layer)
+                .key("state-trigger"),
+        )
+    }
+
+    fn state_fills(appearance: SelectAppearance) -> Vec<(State, Color)> {
+        [State::Rest, State::Hover, State::Pressed, State::Disabled]
+            .into_iter()
+            .map(|state| {
+                let mut rt = Runtime::new(One { appearance, state }, one, (400.0, 200.0), Env::new(false, 1.0));
+                rt.frame(0.0);
+                let fill = at(&rt, "state-trigger").unwrap_or_else(|| panic!("no trigger")).fill;
+                (state, fill)
+            })
+            .collect()
+    }
+
+    fn label_ink(appearance: SelectAppearance, state: State) -> Option<Color> {
+        let mut rt = Runtime::new(One { appearance, state }, one, (400.0, 200.0), Env::new(false, 1.0));
+        rt.frame(0.0);
+        let trigger = at(&rt, "state-trigger")?;
+        rt.elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some("value") && e.path.starts_with(&trigger.path))
+            .and_then(|e| e.text_color)
+    }
+
+    #[test]
+    fn the_select_states_step_apart_by_at_least_three_levels() {
+        let k = Kit::win7(false);
+        for appearance in [SelectAppearance::Inline, SelectAppearance::Field] {
+            let fills = state_fills(appearance);
+            let fill = |state: State| fills.iter().find(|(s, _)| *s == state).map(|(_, c)| *c).unwrap();
+            let (rest, hover, press, disabled) = (fill(State::Rest), fill(State::Hover), fill(State::Pressed), fill(State::Disabled));
+            // Inline sits on the page and paints its states as overlays; a field sits on a card
+            // and owns an opaque fill. Composite each over the surface it really lands on.
+            let base = match appearance {
+                SelectAppearance::Inline => k.c.page,
+                SelectAppearance::Field => k.c.bg_base,
+            };
+            let comp = |c: Color| if c.a < 0.999 { over(c, base) } else { c };
+            let mut pairs = vec![
+                (comp(rest), comp(hover), "rest to hover"),
+                (comp(hover), comp(press), "hover to press"),
+                (comp(hover), comp(disabled), "hover to disabled"),
+            ];
+            if appearance == SelectAppearance::Field {
+                assert_eq!(disabled, k.c.surface_disabled, "a disabled field takes the well");
+                pairs.push((comp(rest), comp(disabled), "rest to disabled"));
+            } else {
+                assert_eq!(disabled.a, 0.0, "a disabled inline trigger has no wash to mistake for hover");
+                let live = label_ink(appearance, State::Rest).unwrap_or_else(|| panic!("no live label"));
+                let off = label_ink(appearance, State::Disabled).unwrap_or_else(|| panic!("no disabled label"));
+                assert_eq!(off, k.c.text_faint, "its label goes faint");
+                assert!(levels(live, off) >= 3, "rest to disabled ink moves {} levels", levels(live, off));
+            }
+            for (a, b, what) in pairs {
+                assert!(levels(a, b) >= 3, "{appearance:?}: {what} moves {} levels", levels(a, b));
+            }
+        }
+    }
+
+    #[test]
+    fn the_select_trigger_is_a_focus_stop_with_its_own_name_and_value() {
+        let rt = mounted(App::default());
+        let trigger = at(&rt, "fruit-trigger").unwrap_or_else(|| panic!("no trigger"));
+        assert!(trigger.focusable, "the closed trigger takes the keyboard");
+        assert_eq!(trigger.role, "combobox");
+        assert_eq!(trigger.label.as_deref(), Some("Fruit"));
+    }
+
+    #[test]
+    fn space_and_the_arrows_open_the_listbox_from_the_keyboard() {
+        let mut rt = mounted(App::default());
+        let (x, y) = rt.find("fruit-trigger").unwrap_or_else(|| panic!("no trigger"));
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(0.0);
+        rt.key(KeyEvent { key: Key::Escape, mods: Mods::default() });
+        rt.frame(0.0);
+        assert!(!rt.state.open, "the press opened and Escape closed it");
+        key(&mut rt, Key::Text(" ".into()), Mods::default());
+        assert!(rt.state.open, "Space opens the focused trigger");
+        assert!(at(&rt, "fruit-content").is_some());
+        key(&mut rt, Key::Escape, Mods::default());
+        assert!(!rt.state.open, "Escape closed it again");
+        key(&mut rt, Key::Down, Mods::default());
+        assert!(rt.state.open, "Down opens it, as a popup button does");
     }
 }

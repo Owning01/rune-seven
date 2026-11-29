@@ -149,9 +149,12 @@ impl Dialog {
             .child(row().key("header").w_full().padding(16.0).items_start().child(title).child(dismiss))
             .child(body);
         if !self.actions.is_empty() {
+            // The rightmost primary is the sheet's default: Return presses it from anywhere in
+            // the dialog, Escape only closes, as AppKit's `keyEquivalent = "\r"` does.
+            let default = self.actions.iter().rposition(|a| a.primary);
             let mut footer = row().key("footer").w_full().px(16.0).pt(8.0).pb(16.0).gap(8.0).justify_end();
             for (index, action) in self.actions.into_iter().enumerate() {
-                footer = footer.child(footer_action(k, &self.key, self.danger, index, action));
+                footer = footer.child(footer_action(k, &self.key, self.danger, index, action, default == Some(index)));
             }
             panel = panel.child(footer);
         }
@@ -182,7 +185,7 @@ impl Dialog {
 /// that ink reads on it, and the pair the theme does define (`danger.bg` under `danger.fg`)
 /// where it does not: Windows 7 reserves `danger.fg` for ink on its solid close-button red,
 /// which would otherwise be white on a white button.
-fn footer_action(k: &Kit, key: &str, danger: bool, index: usize, action: Action) -> El {
+fn footer_action(k: &Kit, key: &str, danger: bool, index: usize, action: Action, default: bool) -> El {
     let c = &k.c;
     let variant = match (action.primary, danger) {
         (false, _) => ButtonVariant::Ghost,
@@ -197,7 +200,10 @@ fn footer_action(k: &Kit, key: &str, danger: bool, index: usize, action: Action)
     }
     let button = button.build(k);
     let button = if filled { button.fill(c.danger.bg) } else { button };
-    (action.press)(button).key(format!("{key}-action{index}"))
+    let button = (action.press)(button).key(format!("{key}-action{index}"));
+    // The Button draws its own two point ring on the box edge when it holds the keyboard; the
+    // default flag only routes Return to it.
+    if default { button.default_button() } else { button }
 }
 
 #[cfg(test)]
@@ -278,6 +284,61 @@ mod tests {
         let primary = els.iter().find(|e| e.key.as_deref() == Some("save-action1")).unwrap_or_else(|| panic!("no primary"));
         assert!(contrast(dark.c.danger.fg, dark.c.bg_button_neutral) >= 3.0, "dark ink reads on the card");
         assert_eq!(primary.fill, dark.c.bg_button_neutral, "so the destructive button is the kit's own");
+    }
+
+    fn key(rt: &mut Runtime<App>, k: rune::Key) {
+        rt.key(rune::KeyEvent { key: k, mods: rune::Mods::default() });
+        rt.frame(0.0);
+        rt.frame(1.0 / 60.0);
+    }
+
+    #[test]
+    fn return_runs_the_rightmost_primary_and_escape_only_closes() {
+        let mut rt = runtime(false);
+        key(&mut rt, rune::Key::Enter);
+        assert_eq!(rt.state.presses, 100, "Return presses the default action, not the secondary");
+        key(&mut rt, rune::Key::Escape);
+        assert_eq!(rt.state.presses, 101, "Escape runs the close handler and applies nothing");
+    }
+
+    #[test]
+    fn tab_stays_inside_a_modal_dialog() {
+        fn behind(_: &App, _: &mut Cx<App>) -> El {
+            let k = Kit::win7(false);
+            let mut layer = Vec::new();
+            Dialog::new("save", "Save changes?")
+                .open(true)
+                .on_close(|s: &mut App| s.presses += 1)
+                .action("Save", |s: &mut App, _| s.presses += 100)
+                .build(&k, &mut layer);
+            crate::root(
+                col().child(crate::Button::new("Behind").on_press(|s: &mut App| s.presses += 1000).build(&k).key("behind")),
+                layer,
+            )
+        }
+        let mut rt = Runtime::new(App::default(), behind, (800.0, 600.0), Env::new(true, 1.0));
+        for _ in 0..30 {
+            rt.frame(1.0 / 60.0);
+        }
+        let panel = rt
+            .elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some("save-dialog"))
+            .unwrap_or_else(|| panic!("no dialog"))
+            .path;
+        let mut seen = Vec::new();
+        for _ in 0..8 {
+            key(&mut rt, rune::Key::Tab);
+            let focused = rt.elements().into_iter().find(|e| e.focused);
+            let focused = focused.unwrap_or_else(|| panic!("Tab left nothing focused inside the modal"));
+            assert!(focused.path.starts_with(&panel), "Tab landed on {} outside the dialog", focused.path);
+            if let Some(key) = focused.key {
+                seen.push(key);
+            }
+        }
+        assert!(!seen.iter().any(|k| k == "behind"), "the page behind never takes focus: {seen:?}");
+        assert!(seen.iter().any(|k| k.starts_with("save-action")), "the actions are Tab stops: {seen:?}");
+        assert_eq!(rt.state.presses, 0, "Tab chose nothing");
     }
 
     #[test]

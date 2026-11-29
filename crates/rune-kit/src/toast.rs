@@ -61,7 +61,9 @@ pub struct Toast {
     description: Option<String>,
     icon: Option<El>,
     actions: Vec<El>,
-    close: Option<Acts>,
+    /// `None`: no close button. `Some(None)`: a gallery's button that does nothing, kept out of
+    /// the tab order. `Some(Some(..))`: a live close.
+    close: Option<Option<Acts>>,
     key: String,
     tone: Option<Tone>,
 }
@@ -124,12 +126,13 @@ impl Toast {
     pub fn on_close<S: 'static>(mut self, f: impl Fn(&mut S) + 'static) -> Self {
         let mut a = Acts::default();
         a.press(f);
-        self.close = Some(a);
+        self.close = Some(Some(a));
         self
     }
-    /// Shows the close button without a handler (galleries).
+    /// Shows the close button without a handler (galleries). It is drawn but inert: not a tab
+    /// stop, no hover or press paint, and nothing happens when it is pressed.
     pub fn closable(mut self) -> Self {
-        self.close.get_or_insert_with(Acts::default);
+        self.close.get_or_insert(None);
         self
     }
 
@@ -154,20 +157,25 @@ impl Toast {
             top = top.child(el().key("icon").size(16.0, 20.0).center().child(i).a11y_hidden());
         }
         top = top.child(content);
-        if let Some(a) = self.close {
-            let b = row()
+        if let Some(close) = self.close {
+            let live = close.is_some();
+            let mut b = row()
                 .key("close")
                 .role("button")
                 .label("Close")
                 .size(20.0, 20.0)
                 .center()
                 .radius(4.0)
-                .focusable(true)
-                .focus_ring(2.0, 0.0, c.border_focus)
-                .hover(c.hover)
-                .press(press_over(c.hover, c.pressed))
+                .focusable(live)
+                .disabled(!live)
                 .child(icon(k.glyph.close, 16.0).color(c.icon_muted));
-            top = top.child(a.apply(b, true));
+            if live {
+                b = b.focus_ring(2.0, 0.0, c.border_focus).hover(c.hover).press(press_over(c.hover, c.pressed));
+            }
+            top = top.child(match close {
+                Some(a) => a.apply(b, true),
+                None => b,
+            });
         }
         let tone = self.tone.map(|t| t.colors(k));
         // Opaque at 96 DPI: the status surface stepped 30% into the card, so the value behind
@@ -285,6 +293,30 @@ mod tests {
         assert_eq!(plain.fill, k.c.layer_01, "an untoned toast is the kit's card");
         assert!(at("plain-tone").is_none(), "and draws no status edge");
         assert_eq!(plain.role, "status");
+    }
+
+    #[test]
+    fn an_inert_close_button_leaves_the_tab_order_and_runs_nothing() {
+        fn closes(_: &(), _: &mut Cx<()>) -> El {
+            let k = Kit::win7(false);
+            let live = Toast::success("live", "Saved").on_close(|_: &mut ()| {}).build(&k);
+            let inert = Toast::info("inert", "Synced").closable().build(&k);
+            crate::root(col().key("page").child(live).child(inert), [])
+        }
+        let mut rt = Runtime::new((), closes, (400.0, 300.0), Env::new(true, 1.0));
+        for _ in 0..30 {
+            rt.frame(1.0 / 60.0);
+        }
+        let els = rt.elements();
+        let close = |key: &str| {
+            let toast = els.iter().find(|e| e.key.as_deref() == Some(key)).unwrap_or_else(|| panic!("no {key}"));
+            els.iter()
+                .find(|e| e.key.as_deref() == Some("close") && e.path.starts_with(&toast.path))
+                .unwrap_or_else(|| panic!("no close in {key}"))
+        };
+        assert!(close("live").focusable, "a toast that can be dismissed is a Tab stop");
+        assert!(!close("inert").focusable, "one without a handler is drawn but inert");
+        assert_eq!(close("inert").role, "button");
     }
 
     #[test]

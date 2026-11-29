@@ -3,7 +3,7 @@
 
 use rune::{Color, El, Icon, RichStyle, Span, TextEdit, TextStyle, Tx, col, el, icon, row, text, text_input};
 
-use crate::{Acts, Kit, State, over, shadows};
+use crate::{Acts, Kit, State, over, press_over, shadows};
 
 fn kit_rich_style(k: &Kit) -> RichStyle {
     RichStyle {
@@ -39,31 +39,38 @@ pub(crate) fn danger_ink(k: &Kit) -> Color {
 }
 
 /// Shared shell painting: sheen over the base, button elevation, hover overlay, focus/invalid
-/// outline, disabled dimming.
+/// outline, and the flat well a disabled field takes.
+///
+/// Every state lands on the same tried surface, so a 96 DPI screen shows the difference in the
+/// fill instead of a translucent glow: rest is the card, hover and press step into the ink by
+/// the kit's overlay alphas (10% and 20% on Windows 7), and disabled is the kit's own flat
+/// `surface_disabled` well, a trace darker than the card.
 fn shell(k: &Kit, e: El, sheen: [f32; 2], state: State, invalid: bool, focused: bool) -> El {
     let c = &k.c;
-    let hover = state == State::Hover && !invalid && !focused;
     let danger = danger_ink(k);
     // An invalid field keeps its card, steps 10% into the danger hue and takes a one point red
     // edge: the shape of the error reads at 96 DPI, where an alpha ring or a glow would not.
     let fill = if invalid {
         over(k.alpha(danger, 0.10), c.bg_base)
-    } else if hover {
-        over(c.hover, c.bg_base)
     } else {
-        c.bg_base
+        match state {
+            State::Disabled => c.surface_disabled,
+            State::Pressed => over(c.pressed, c.bg_base),
+            State::Hover => over(c.hover, c.bg_base),
+            _ => c.bg_base,
+        }
     };
-    let mut e = e
-        .radius(k.radius.md)
-        .fill(fill)
-        .gradient(k.light(sheen[0]), k.light(sheen[1]))
-        .token_motion(k.motion.control);
+    let mut e = e.radius(k.radius.md).fill(fill).token_motion(k.motion.control);
     if state == State::Disabled {
-        return shadows(k, e, &k.elevation.button_neutral).dim(0.5);
+        // Flat: no sheen, no shadow, and the theme's own trace of an edge.
+        return e.border(1.0, c.border_disabled);
     }
+    e = e.gradient(k.light(sheen[0]), k.light(sheen[1]));
     if invalid {
         e = e.outline(1.0, 0.0, danger);
     } else if focused || state == State::Focus {
+        // One point on the box's own edge: the padding keeps it clear of the glyphs, so focus
+        // never sits on top of the value.
         e = e.outline(1.0, 0.0, c.border_focus);
     } else {
         e = shadows(k, e, &k.elevation.button_neutral);
@@ -288,7 +295,7 @@ impl TextInput {
         self.copy = true;
         self
     }
-    /// A leading `×` button that clears the field. The press reaches [`Self::on_action`], so
+    /// A leading `Ãƒâ€”` button that clears the field. The press reaches [`Self::on_action`], so
     /// the app sets its editor's text empty there; the button reaches the field's right edge.
     pub fn clear_button(mut self) -> Self {
         self.clear = true;
@@ -359,7 +366,15 @@ impl TextInput {
         let disabled = self.state == State::Disabled;
         let red = self.invalid && !disabled && (k.invalid_text || self.plain);
         let danger = danger_ink(k);
-        let ink = if red { danger } else { c.text_base };
+        // A disabled reader still needs to read the value, so the ink steps down to the theme's
+        // faint role instead of the box fading its children.
+        let ink = if disabled {
+            c.text_faint
+        } else if red {
+            danger
+        } else {
+            c.text_base
+        };
         let hint = if red { danger } else { c.text_faint };
         let style = self.style.unwrap_or(k.ty.ui_compact);
         let base: f32 = if self.large { 32.0 } else { 28.0 };
@@ -373,6 +388,9 @@ impl TextInput {
             .rich_style(kit_rich_style(k))
             .placeholder(self.placeholder.clone(), hint)
             .caret(ink, k.selection());
+        // A borderless field has no box to outline, so it draws the keyboard ring itself: it is
+        // the focused element, and the ring stays one point outside its text box.
+        let field = if self.plain && !disabled { field.focus_ring(2.0, 1.0, c.border_focus) } else { field };
         let mut field =
             name_field(field, self.label.as_deref(), &self.placeholder, None, disabled).invalid(self.invalid);
         if let Some(key) = self.active.clone() {
@@ -412,6 +430,8 @@ impl TextInput {
         if (self.copy && !self.edit.is_secure()) || self.clear {
             let (glyph, side, radius) =
                 if self.clear { (k.glyph.clear, 28.0, k.radius.md) } else { (k.glyph.copy, 20.0, k.radius.sm) };
+            // A button in the field: a focus stop of its own, so Tab reaches it and Space or
+            // Return presses it. Its ring sits on its own edge, clear of the 16 point glyph.
             let mut b = row()
                 .key("action")
                 .role("button")
@@ -420,6 +440,8 @@ impl TextInput {
                 .self_center()
                 .center()
                 .radius(radius)
+                .focusable(!disabled)
+                .focus_ring(2.0, 0.0, c.border_focus)
                 .child(icon(glyph, 16.0).color(c.icon_muted))
                 .disabled(disabled);
             if self.clear {
@@ -562,10 +584,19 @@ impl TextArea {
     pub fn build(self, k: &Kit) -> El {
         let c = &k.c;
         let disabled = self.state == State::Disabled;
-        let style = TextStyle { line_height: (13.0f32 * 1.35 * 2.0).round() / 2.0, ..k.ty.ui };
+        // One and a third of the body size, on a whole point: at 96 DPI a half-point line
+        // drops alternating baselines and clips the ascending accents of the first row. The
+        // size follows the kit's font scale instead of a hard-coded 13.
+        let style = TextStyle { line_height: (k.ty.ui.size * 1.35).round(), ..k.ty.ui };
         let red = self.invalid && !disabled && k.invalid_text;
         let danger = danger_ink(k);
-        let ink = if red { danger } else { c.text_base };
+        let ink = if disabled {
+            c.text_faint
+        } else if red {
+            danger
+        } else {
+            c.text_base
+        };
         let hint = if red { danger } else { c.text_faint };
         let field = text_input(&self.edit, style)
             .key("input")
@@ -715,17 +746,23 @@ impl TextField {
 
     pub fn build(self, k: &Kit) -> El {
         let c = &k.c;
+        let disabled = self.state == State::Disabled;
         let danger = danger_ink(k);
-        let body = TextStyle::new(14.0, 400.0).lh(21.0);
+        // The kit's body face, so the field follows FontScale and the whole-point line grid.
+        let body = k.ty.ui;
+        let ink = if disabled { c.text_faint } else { c.text_strong };
         let field = text_input(&self.edit, body)
             .key("input")
             .grow(1.0)
             .shrink()
-            .color(c.text_strong)
+            .color(ink)
             .rich_style(kit_rich_style(k))
-            .placeholder(self.placeholder.clone(), c.text_weak)
-            .caret(c.text_strong, k.selection());
+            .placeholder(self.placeholder.clone(), if disabled { c.text_faint } else { c.text_weak })
+            .caret(ink, k.selection());
         let field = if self.multiline { field } else { field.single_line() };
+        // A borderless field draws the keyboard ring itself, like a plain TextInput: the editor
+        // is the focused element, and its box has no other outline to show it.
+        let field = if self.ghost && !disabled { field.focus_ring(2.0, 1.0, c.border_focus) } else { field };
         // The error describes the editor; the label above names it.
         let field = name_field(
             field,
@@ -751,10 +788,19 @@ impl TextField {
             // red in some kits (Windows 7's close button), which would swallow the value.
             let (fill, border) = if self.error.is_some() || self.invalid {
                 (over(k.alpha(danger, 0.10), c.bg_base), danger)
+            } else if disabled {
+                (c.surface_disabled, c.border_disabled)
             } else {
-                (Color::TRANSPARENT, c.border_weak)
+                (c.bg_base, c.border_weak)
             };
             wrapper = wrapper.radius(k.radius.md).fill(fill).border(1.0, border);
+            if self.state == State::Focus {
+                wrapper = wrapper.outline(1.0, 0.0, c.border_focus);
+            } else if !disabled && !self.invalid && self.error.is_none() {
+                wrapper = wrapper.hover(c.hover).press(press_over(c.hover, c.pressed));
+            }
+        } else if disabled {
+            wrapper = wrapper.dim(0.5);
         }
         if let Some(s) = self.suffix {
             wrapper = wrapper.child(row().key("suffix").self_center().center_y().pl(8.0).child(s));
@@ -770,10 +816,12 @@ impl TextField {
                 .size(24.0, 24.0)
                 .center()
                 .radius(k.radius.md)
+                .focusable(!disabled)
+                .focus_ring(2.0, 0.0, c.border_focus)
                 .hover(c.hover)
                 .child(icon(k.glyph.copy, 16.0).color(c.std_icon))
-                .disabled(self.state == State::Disabled);
-            if self.state != State::Disabled {
+                .disabled(disabled);
+            if !disabled {
                 b = self.copy_acts.apply(b.hit().hover(c.hover).press(crate::press_over(c.hover, c.pressed)), true);
             }
             wrapper = wrapper.pr(4.0).child(b);
@@ -781,21 +829,29 @@ impl TextField {
         let mut root = col().role("textbox").gap(8.0).w_full();
         if !self.hide_label {
             root = root.child(
-                text(self.label.clone()).key("label").font(k.ty.text_xsmall_medium).color(c.text_weak).a11y_hidden(),
+                text(self.label.clone())
+                    .key("label")
+                    .font(k.ty.text_xsmall_medium)
+                    .color(if disabled { c.text_faint } else { c.text_weak })
+                    .a11y_hidden(),
             );
         }
         root = root.child(wrapper);
         if let Some(e) = &self.error {
-            // Announced as it appears, and read again as the field's description.
+            // Announced as it appears, and read again as the field's description. It wraps to
+            // the field's width instead of running past the column, where a clip would cut the
+            // end of the sentence off.
             root = root.child(
                 text(e.clone())
                     .key("error")
+                    .w_full()
+                    .wrap()
                     .font(k.ty.text_xsmall_medium)
                     .color(danger)
                     .live_region(rune::LiveRegion::Assertive),
             );
         }
-        if self.state == State::Disabled { root.dim(0.5) } else { root }
+        root
     }
 }
 
@@ -941,5 +997,287 @@ mod tests {
         assert_eq!(message.text_color, Some(danger_ink(&k)));
         assert_ne!(message.text_color, Some(k.c.danger.fg), "not the white that ink on red needs");
         assert!(els.iter().any(|e| e.key.as_deref() == Some("prefix")));
+    }
+
+    /// The largest per-channel sRGB step between two colours, in 8-bit levels. At 96 DPI a step
+    /// under three levels rounds into the state beside it.
+    fn levels(a: Color, b: Color) -> i32 {
+        let byte = |v: f32| (rune::color::srgb_encode(v) * 255.0).round() as i32;
+        [a.r, a.g, a.b].into_iter().zip([b.r, b.g, b.b]).map(|(x, y)| (byte(x) - byte(y)).abs()).max().unwrap_or(0)
+    }
+
+    fn four_states(_: &(), cx: &mut Cx<()>) -> El {
+        let k = Kit::win7(cx.system_dark());
+        let edit = TextEdit::new("Value");
+        let mut list = col().w(320.0).gap(8.0).items_start();
+        for (key, state) in
+            [("rest", State::Rest), ("hover", State::Hover), ("press", State::Pressed), ("disabled", State::Disabled)]
+        {
+            list = list.child(TextInput::new(&edit).label("Amount").state(state).build(&k).key(key));
+        }
+        list
+    }
+
+    #[test]
+    fn the_four_field_states_step_apart_by_at_least_three_levels() {
+        for dark in [false, true] {
+            let mut k = Kit::win7(dark);
+            k.invalid_text = false;
+            let mut rt = Runtime::new((), four_states, (400.0, 200.0), Env::new(dark, 1.0));
+            rt.frame(0.0);
+            let els = rt.elements();
+            let fill = |key: &str| {
+                els.iter().find(|e| e.key.as_deref() == Some(key)).unwrap_or_else(|| panic!("no {key}")).fill
+            };
+            let (rest, hover, press, disabled) = (fill("rest"), fill("hover"), fill("press"), fill("disabled"));
+            assert_eq!(hover, over(k.c.hover, k.c.bg_base), "dark={dark}: hover is the kit overlay on the card");
+            assert_eq!(press, over(k.c.pressed, k.c.bg_base), "dark={dark}: press steps the overlay again");
+            assert_eq!(disabled, k.c.surface_disabled, "dark={dark}: a disabled field takes the flat well");
+            for (a, b, what) in [
+                (rest, hover, "rest to hover"),
+                (hover, press, "hover to press"),
+                (rest, disabled, "rest to disabled"),
+                (hover, disabled, "hover to disabled"),
+            ] {
+                assert!(levels(a, b) >= 3, "dark={dark}: {what} moves {} levels", levels(a, b));
+            }
+            let off = els.iter().find(|e| e.key.as_deref() == Some("disabled")).unwrap_or_else(|| panic!("no box"));
+            let ink = els
+                .iter()
+                .find(|e| e.key.as_deref() == Some("input") && e.path.starts_with(&off.path))
+                .unwrap_or_else(|| panic!("no editor inside the disabled box"));
+            assert_eq!(
+                ink.text_color,
+                Some(k.c.text_faint),
+                "dark={dark}: a disabled value keeps the faint ink, so it is read, not erased"
+            );
+        }
+    }
+
+    struct Typing {
+        amount: TextEdit,
+        other: TextEdit,
+    }
+
+    fn typing(s: &Typing, _: &mut Cx<Typing>) -> El {
+        let k = Kit::win7(false);
+        col().w(320.0).gap(8.0).items_start()
+            .child(TextInput::new(&s.amount).label("Amount").on_edit(|s: &mut Typing| &mut s.amount).build(&k).key("amount"))
+            .child(TextInput::new(&s.other).label("Other").on_edit(|s: &mut Typing| &mut s.other).build(&k).key("other"))
+    }
+
+    fn focused_typing(text: &str, env_scale: f32) -> Runtime<Typing> {
+        let state = Typing { amount: TextEdit::new(text), other: TextEdit::default() };
+        let mut rt = Runtime::new(state, typing, (400.0, 200.0), Env::new(true, env_scale));
+        rt.frame(0.0);
+        rt
+    }
+
+    fn click(rt: &mut Runtime<Typing>, key: &str) {
+        let (x, y) = rt.find(key).unwrap_or_else(|| panic!("no {key}"));
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(0.0);
+    }
+
+    fn press(rt: &mut Runtime<Typing>, key: Key, mods: Mods) {
+        rt.key(KeyEvent { key, mods });
+        rt.frame(0.0);
+    }
+
+    #[test]
+    fn home_and_end_put_the_caret_on_both_edges_of_the_value() {
+        let mut rt = focused_typing("Office", 1.0);
+        click(&mut rt, "amount");
+        assert_eq!(rt.state.amount.focus, 6, "a press puts the caret where it landed");
+        press(&mut rt, Key::Home, Mods::default());
+        assert_eq!(rt.state.amount.focus, 0, "Home goes to the first character");
+        press(&mut rt, Key::End, Mods::default());
+        assert_eq!(rt.state.amount.focus, 6, "End goes to the last");
+        assert_eq!(rt.state.amount.text, "Office", "moving the caret edited nothing");
+        // A second line is not a thing here: End stops at the value's own edge, not past it.
+        assert_eq!(rt.state.amount.selected(), "");
+    }
+
+    #[test]
+    fn select_all_copy_cut_and_paste_reach_the_model_and_the_clipboard() {
+        let clip = rune::clipboard::memory();
+        let mut rt = focused_typing("Office", 1.0);
+        rt.use_clipboard(&clip);
+        click(&mut rt, "amount");
+        press(&mut rt, Key::Command('a'), Mods { cmd: true, ..Mods::default() });
+        assert_eq!(rt.state.amount.selected(), "Office", "Ctrl+A selects the whole value");
+        let copied = |clip: &rune::clipboard::MemoryClipboard| clip.text().map(|t| t.to_string());
+        press(&mut rt, Key::Command('c'), Mods { cmd: true, ..Mods::default() });
+        assert_eq!(copied(&clip).as_deref(), Some("Office"), "Ctrl+C puts the selection on the clipboard");
+        assert_eq!(rt.state.amount.text, "Office", "and leaves the value alone");
+        press(&mut rt, Key::Command('x'), Mods { cmd: true, ..Mods::default() });
+        assert_eq!(rt.state.amount.text, "", "Ctrl+X takes the selection out of the field");
+        assert_eq!(copied(&clip).as_deref(), Some("Office"), "after putting it on the clipboard");
+        rt.paste("Past");
+        rt.frame(0.0);
+        assert_eq!(rt.state.amount.text, "Past", "a paste lands where the caret is");
+        rt.paste("ed!");
+        rt.frame(0.0);
+        assert_eq!(rt.state.amount.text, "Pasted!", "and appends at the end");
+        // The clipboard is the field's, not the app's: the other field is untouched.
+        assert_eq!(rt.state.other.text, "");
+    }
+
+    #[test]
+    fn a_disabled_field_takes_no_typing_and_no_tab_stop() {
+        struct Two {
+            live: TextEdit,
+            off: TextEdit,
+        }
+        fn view(s: &Two, _: &mut Cx<Two>) -> El {
+            let k = Kit::win7(false);
+            col().w(320.0).gap(8.0).items_start()
+                .child(TextInput::new(&s.off).label("Off").disabled(true).on_edit(|s: &mut Two| &mut s.off).build(&k).key("off"))
+                .child(TextInput::new(&s.live).label("Live").on_edit(|s: &mut Two| &mut s.live).build(&k).key("live"))
+        }
+        let mut rt = Runtime::new(
+            Two { live: TextEdit::default(), off: TextEdit::new("kept") },
+            view,
+            (400.0, 200.0),
+            Env::new(true, 1.0),
+        );
+        rt.frame(0.0);
+        let (x, y) = rt.find("off").unwrap_or_else(|| panic!("no off field"));
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(0.0);
+        assert_eq!(rt.state.off.text, "kept", "a press on a disabled field changed nothing");
+        assert!(!rt.elements().iter().any(|e| e.key.as_deref() == Some("input") && e.focused && e.text.as_deref() == Some("kept")));
+        rt.key(KeyEvent { key: Key::Tab, mods: Mods::default() });
+        rt.frame(0.0);
+        let els = rt.elements();
+        let path = |key: &str| els.iter().find(|e| e.key.as_deref() == Some(key)).map(|e| e.path.clone());
+        let (live, off) = (path("live").unwrap_or_default(), path("off").unwrap_or_default());
+        let focused = els.iter().find(|e| e.focused).map(|e| e.path.clone());
+        assert!(
+            focused.as_deref().is_some_and(|p| p.starts_with(&live)),
+            "Tab reaches the live field's editor: {focused:?}"
+        );
+        assert!(focused.as_deref().is_some_and(|p| !p.starts_with(&off)), "and skips the disabled one");
+        rt.key(KeyEvent { key: Key::Text("x".into()), mods: Mods::default() });
+        rt.frame(0.0);
+        assert_eq!(rt.state.live.text, "x", "typing goes to the field that has focus");
+        assert_eq!(rt.state.off.text, "kept", "the disabled value never changes");
+    }
+
+    /// A long message, a caption hint and the kit's default field: the help has to wrap inside
+    /// the column and sit under the box, not run out of the right edge or off the bottom.
+    fn help(_: &(), _: &mut Cx<()>) -> El {
+        let k = Kit::win7(false);
+        let edit = TextEdit::default();
+        col().w(260.0).items_start().child(
+            TextField::new("Token", &edit)
+                .placeholder("Token")
+                .error("A token is required and the one you pasted has expired; get a new one from the dashboard")
+                .build(&k)
+                .key("older"),
+        )
+    }
+
+    #[test]
+    fn a_field_with_help_keeps_the_message_wrapped_under_the_box() {
+        let mut rt = Runtime::new((), help, (320.0, 300.0), Env::new(false, 1.0));
+        rt.frame(0.0);
+        let els = rt.elements();
+        let at = |key: &str| els.iter().find(|e| e.key.as_deref() == Some(key)).unwrap_or_else(|| panic!("no {key}"));
+        let (root, wrapper, error) = (at("older").rect, at("wrapper").rect, at("error").rect);
+        assert!(error[1] >= wrapper[1] + wrapper[3], "the help sits under the box, not inside it");
+        assert_eq!(error[0], wrapper[0], "and starts at the field's left edge");
+        assert!(error[2] <= root[2] + 0.5, "the message wraps inside the column: {} of {}", error[2], root[2]);
+        assert!(error[3] > k_line(), "a sentence that long takes more than one line");
+        assert!(error[1] + error[3] <= root[1] + root[3] + 0.5, "and stays inside the field's own height");
+        // The box is tall enough for its own line: 32 points for the 21 point body and 12 of
+        // padding, so no ascender or descender is cut at 96 DPI.
+        let k = Kit::win7(false);
+        assert!(wrapper[3] >= k.ty.ui.line_px() + 8.0, "the box holds a whole line and its padding");
+        assert!(k.ty.ui.line_px().fract() == 0.0, "on a whole point at 96 DPI");
+    }
+
+    struct Copying {
+        edit: TextEdit,
+        copies: usize,
+    }
+
+    fn copying(s: &Copying, _: &mut Cx<Copying>) -> El {
+        let k = Kit::win7(false);
+        col().w(320.0).items_start().child(
+            TextInput::new(&s.edit)
+                .label("Path")
+                .copy_button()
+                .on_edit(|s: &mut Copying| &mut s.edit)
+                .on_action(|s: &mut Copying, _| s.copies += 1)
+                .build(&k)
+                .key("path"),
+        )
+    }
+
+    #[test]
+    fn the_field_buttons_are_tab_stops_and_space_presses_them() {
+        let mut rt = Runtime::new(
+            Copying { edit: TextEdit::new("C:\\Temp"), copies: 0 },
+            copying,
+            (400.0, 200.0),
+            Env::new(true, 1.0),
+        );
+        rt.frame(0.0);
+        rt.key(KeyEvent { key: Key::Tab, mods: Mods::default() });
+        rt.frame(0.0);
+        let els = rt.elements();
+        let path = |key: &str| els.iter().find(|e| e.key.as_deref() == Some(key)).map(|e| e.path.clone());
+        let box_path = path("path").unwrap_or_default();
+        let focused = els.iter().find(|e| e.focused).map(|e| e.path.clone());
+        assert!(focused.as_deref().is_some_and(|p| p.starts_with(&box_path)), "Tab reaches the field's editor");
+        rt.key(KeyEvent { key: Key::Tab, mods: Mods::default() });
+        rt.frame(0.0);
+        let els = rt.elements();
+        let focused = els.into_iter().find(|e| e.focused).unwrap_or_else(|| panic!("Tab left the field"));
+        assert!(focused.path.starts_with(&box_path) && focused.key.as_deref() == Some("action"), "then its copy button");
+        rt.key(KeyEvent { key: Key::Text(" ".into()), mods: Mods::default() });
+        rt.frame(0.0);
+        assert_eq!(rt.state.copies, 1, "Space presses the focused button");
+    }
+
+    fn k_line() -> f32 {
+        Kit::win7(false).ty.ui.line_px()
+    }
+
+    fn scaled_field(_: &(), _: &mut Cx<()>) -> El {
+        // The largest font the kit offers: the box and the textarea must grow with it.
+        let mut k = Kit::win7(false);
+        k = k.with_font_scale(crate::FontScale::Large);
+        let edit = TextEdit::new("Value");
+        col().w(320.0).gap(8.0).items_start()
+            .child(TextInput::new(&edit).label("Amount").text_style(k.ty.scale().body).build(&k).key("box"))
+            .child(TextArea::new(&edit).rows(3).build(&k).key("area"))
+    }
+
+    #[test]
+    fn a_field_grows_past_its_line_at_every_font_scale() {
+        let mut rt = Runtime::new((), scaled_field, (400.0, 300.0), Env::new(false, 1.0));
+        rt.frame(0.0);
+        let els = rt.elements();
+        let k = Kit::win7(false).with_font_scale(crate::FontScale::Large);
+        let boxed = els.iter().find(|e| e.key.as_deref() == Some("box")).unwrap_or_else(|| panic!("no box"));
+        assert!(
+            boxed.rect[3] >= k.ty.scale().body.line_px() + 12.0,
+            "{} must hold a {} point line plus 6 above and below",
+            boxed.rect[3],
+            k.ty.scale().body.line_px()
+        );
+        let area = els.iter().find(|e| e.key.as_deref() == Some("area")).unwrap_or_else(|| panic!("no area"));
+        // The textarea's own line: one and a third of the body size, on a whole point.
+        let line = (k.ty.ui.size * 1.35).round();
+        assert_eq!(line.fract(), 0.0, "the line lands on a whole point at 96 DPI");
+        assert!(area.rect[3] >= 80.0, "the 80 point floor still holds");
+        assert!(area.rect[3] >= 3.0 * line + 16.0, "and the three rows plus padding");
+        let input = els.iter().find(|e| e.key.as_deref() == Some("input")).unwrap_or_else(|| panic!("no editor"));
+        assert!(input.rect[3] >= line || input.rect[3] >= 3.0 * line, "the textarea's rows are not cut");
+        assert!(input.rect[1] + input.rect[3] <= area.rect[1] + area.rect[3] - 7.0, "and stay inside the padding");
     }
 }

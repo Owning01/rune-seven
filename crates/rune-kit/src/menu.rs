@@ -6,7 +6,7 @@ use std::rc::Rc;
 use rune::{El, Icon, PointerPress, TextStyle, Tx, col, el, icon, row, text};
 
 use crate::overlay::{Placement, fit_scroll_bar, menu_anchor, scrim};
-use crate::{Acts, Kit, State, shadows};
+use crate::{Acts, Kit, State, over, press_over, shadows};
 
 /// A menu at a secondary-press position. Store the point from `El::on_secondary_press`
 /// in app state; clear it in `on_close` and item callbacks. Uses Menu's flipping anchor.
@@ -123,12 +123,15 @@ impl MenuItem {
     fn build(self, k: &Kit, standard: bool, key: String, layer: &mut Vec<El>) -> El {
         let c = &k.c;
         let disabled = self.state == State::Disabled;
-        let highlighted = self.state == State::Hover || self.sub.as_ref().is_some_and(|s| s.1);
+        let pressed = self.state == State::Pressed;
+        let highlighted = self.state == State::Hover || pressed || self.sub.as_ref().is_some_and(|s| s.1);
         let hover = if standard { c.surface_raised_hover } else { c.hover };
+        // A disabled row steps down to the faint ink: a reader still reads the word, the eye
+        // reads that it cannot be chosen.
         let (font, ink) = if standard {
-            (k.ty.text_small_medium, if disabled { c.text_weak } else { c.text_strong })
+            (k.ty.text_small_medium, if disabled { c.text_faint } else { c.text_strong })
         } else {
-            (k.ty.ui_compact, c.text_base)
+            (k.ty.ui_compact, if disabled { c.text_faint } else { c.text_base })
         };
         let danger = self.danger && !disabled;
         let ink = if danger { c.danger.fg } else { ink };
@@ -188,11 +191,18 @@ impl MenuItem {
             (false, false) => e.h(28.0).pl(12.0).pr(6.0),
             (false, true) => e.min_h(28.0).py(6.0).pl(12.0).pr(6.0),
         };
-        if highlighted {
+        if pressed {
+            // The press rides the same highlight the pointer and the keys paint, one step
+            // deeper, so a held item reads as held at 96 DPI.
+            e = e.fill(if standard { over(c.pressed, hover) } else { c.pressed });
+        } else if highlighted {
             e = e.fill(hover);
         } else if !disabled {
             // One highlight for pointer and keys, landing at once like NSMenu's.
             e = e.focus_highlight(hover);
+        }
+        if !disabled && !pressed {
+            e = e.press(press_over(hover, c.pressed));
         }
         e = e.child(content);
         if let Some(s) = self.shortcut {
@@ -233,10 +243,8 @@ impl MenuItem {
                 layer.extend(deeper);
             }
         }
-        if disabled && !standard {
-            e = e.dim(0.5);
-        }
-        // A popup opens on its checked item (NSPopUpButton).
+        // A popup opens on its checked item (NSPopUpButton). A disabled row leaves the tab and
+        // arrow order and drops its handlers, so nothing can choose it.
         self.acts.apply(e.focusable(!disabled).focus_selected(self.checked == Some(true)).disabled(disabled), !disabled)
     }
 }
@@ -405,5 +413,132 @@ impl Menu {
         layer.push(menu_anchor(k, surface, &key, placement, gutter));
         layer.extend(subs);
         trigger
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use rune::{Color, Cx, El, Env, Key, KeyEvent, Mods, Runtime, col};
+
+    use super::*;
+    use crate::Button;
+
+    #[derive(Default)]
+    struct App {
+        open: bool,
+        picked: usize,
+        closed: usize,
+    }
+
+    fn view(s: &App, _: &mut Cx<App>) -> El {
+        let k = Kit::win7(false);
+        let mut layer = Vec::new();
+        let trigger = Button::new("File").build(&k).key("file-trigger");
+        let menu = Menu::new("file")
+            .trigger(trigger)
+            .open(s.open)
+            .item(MenuItem::new("Off").disabled(true).on_select(|s: &mut App| s.picked += 1))
+            .item(MenuItem::new("Open").on_select(|s: &mut App| s.picked += 10))
+            .item(MenuItem::new("Save").on_select(|s: &mut App| s.picked += 100))
+            .on_close(|s: &mut App| {
+                s.open = false;
+                s.closed += 1;
+            })
+            .build(&k, &mut layer);
+        crate::root(col().w(320.0).items_start().child(menu), layer)
+    }
+
+    fn mounted(app: App) -> Runtime<App> {
+        let mut rt = Runtime::new(app, view, (400.0, 300.0), Env::new(true, 1.0));
+        rt.frame(0.0);
+        rt.frame(1.0 / 60.0);
+        rt
+    }
+
+    fn at<S>(rt: &Runtime<S>, key: &str) -> Option<rune::ElementInfo> {
+        rt.elements().into_iter().find(|e| e.key.as_deref() == Some(key))
+    }
+
+    fn key(rt: &mut Runtime<App>, k: Key) {
+        rt.key(KeyEvent { key: k, mods: Mods::default() });
+        rt.frame(0.0);
+        rt.frame(1.0 / 60.0);
+    }
+
+    fn levels(a: Color, b: Color) -> i32 {
+        let byte = |v: f32| (rune::color::srgb_encode(v) * 255.0).round() as i32;
+        [a.r, a.g, a.b].into_iter().zip([b.r, b.g, b.b]).map(|(x, y)| (byte(x) - byte(y)).abs()).max().unwrap_or(0)
+    }
+
+    #[test]
+    fn escape_closes_an_open_menu_and_runs_no_item() {
+        let mut rt = mounted(App { open: true, ..App::default() });
+        assert!(at(&rt, "file-menu").is_some(), "the menu is mounted while open");
+        key(&mut rt, Key::Escape);
+        assert_eq!(rt.state.closed, 1, "Escape asked the app to close it");
+        assert_eq!(rt.state.picked, 0, "and chose nothing");
+        assert!(!rt.state.open);
+    }
+
+    #[test]
+    fn a_disabled_item_leaves_the_keyboard_order_and_cannot_be_chosen() {
+        let mut rt = mounted(App { open: true, ..App::default() });
+        let off = at(&rt, "file-item0").unwrap_or_else(|| panic!("no disabled item"));
+        assert!(!off.focusable, "a disabled item is not a Tab or arrow stop");
+        let (x, y) = (off.rect[0] + off.rect[2] * 0.5, off.rect[1] + off.rect[3] * 0.5);
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(0.0);
+        assert_eq!(rt.state.picked, 0, "a press on it runs no handler");
+        // The arrows skip it: the first item the keys land on is "Open".
+        key(&mut rt, Key::Down);
+        let focused = rt.elements().into_iter().find(|e| e.focused).and_then(|e| e.key);
+        assert_eq!(focused.as_deref(), Some("file-item1"), "Down lands on the first live item");
+        key(&mut rt, Key::Text(" ".into()));
+        assert_eq!(rt.state.picked, 10, "Space chooses it");
+    }
+
+    struct One(State);
+
+    fn one(s: &One, _: &mut Cx<One>) -> El {
+        let k = Kit::win7(false);
+        let mut layer = Vec::new();
+        let trigger = Button::new("File").build(&k).key("file-trigger");
+        let menu = Menu::new("file").trigger(trigger).open(true).item(MenuItem::new("Open").state(s.0)).build(&k, &mut layer);
+        crate::root(col().w(320.0).items_start().child(menu), layer)
+    }
+
+    fn item_state(state: State) -> rune::ElementInfo {
+        let mut rt = Runtime::new(One(state), one, (400.0, 200.0), Env::new(false, 1.0));
+        rt.frame(0.0);
+        at(&rt, "file-item0").unwrap_or_else(|| panic!("no item"))
+    }
+
+    fn label_of(state: State) -> Option<Color> {
+        let mut rt = Runtime::new(One(state), one, (400.0, 200.0), Env::new(false, 1.0));
+        rt.frame(0.0);
+        let els = rt.elements();
+        let item = els.iter().find(|e| e.key.as_deref() == Some("file-item0"))?;
+        let item = item.path.clone();
+        els.iter().find(|e| e.key.as_deref() == Some("label") && e.path.starts_with(&item)).and_then(|e| e.text_color)
+    }
+
+    #[test]
+    fn the_item_states_step_apart_by_at_least_three_levels() {
+        let k = Kit::win7(false);
+        let base = k.c.layer_01;
+        let comp = |c: Color| if c.a < 0.999 { over(c, base) } else { c };
+        let rest = comp(item_state(State::Rest).fill);
+        let hover = comp(item_state(State::Hover).fill);
+        let press = comp(item_state(State::Pressed).fill);
+        for (a, b, what) in [(rest, hover, "rest to hover"), (hover, press, "hover to press")] {
+            assert!(levels(a, b) >= 3, "{what} moves {} levels", levels(a, b));
+        }
+        assert_eq!(item_state(State::Hover).fill, k.c.hover, "hover is the kit's row highlight");
+        assert_eq!(item_state(State::Pressed).fill, k.c.pressed, "press is the kit's deeper overlay");
+        let (live, off) = (label_of(State::Rest), label_of(State::Disabled));
+        assert_eq!(live, Some(k.c.text_base));
+        assert_eq!(off, Some(k.c.text_faint), "a disabled item says it in the faint ink");
+        assert!(levels(live.unwrap_or(Color::TRANSPARENT), off.unwrap_or(Color::TRANSPARENT)) >= 3);
     }
 }

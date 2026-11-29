@@ -9,9 +9,11 @@
 //! [`min`](TableColumn::min) and [`max`](TableColumn::max); a double click on the edge puts it
 //! back. [`Table::striped`] bands every other row, [`Table::compact`] tightens the metrics for a
 //! dense table, and [`Table::empty_message`] fills the pane while there are no rows. The rows
-//! in view are the only ones built, so a commit costs what the screen shows. The table is one focus stop: Up and Down move the selection, Home and End and Page Up
-//! and Page Down jump, Return opens, and with [`TableState::multi_select`] Shift extends,
-//! Cmd-click toggles and Cmd-A selects every row.
+//! in view are the only ones built, so a commit costs what the screen shows. The table is one focus stop: Up and Down move the selection, Left and Right move
+//! the focused cell across the cursor's row, Home and End and Page Up and Page Down jump to the
+//! row ends, Return opens, and with [`TableState::multi_select`] Shift extends, Cmd-click toggles
+//! and Cmd-A selects every row. The focused cell draws the keyboard ring inside its own edge;
+//! with no cursor yet the table rings itself.
 //!
 //! ```ignore
 //! struct App { files: Vec<File>, table: TableState }
@@ -35,7 +37,7 @@ use rune::{
     text,
 };
 
-use crate::Kit;
+use crate::{Kit, press_over};
 
 /// Which way a column sorts.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -209,6 +211,8 @@ pub struct TableState {
     resize_start: Option<Option<f32>>,
     selected: HashSet<String>,
     cursor: Option<String>,
+    /// The focused cell's column, by id. `None`: the first column.
+    column: Option<String>,
     /// Where the cursor's row was last seen, to find it again without a scan.
     cursor_hint: std::cell::Cell<usize>,
     anchor: Option<String>,
@@ -235,6 +239,7 @@ impl TableState {
             resize_start: None,
             selected: HashSet::new(),
             cursor: None,
+            column: None,
             cursor_hint: std::cell::Cell::new(0),
             anchor: None,
             anchor_hint: std::cell::Cell::new(0),
@@ -298,6 +303,20 @@ impl TableState {
     /// The keyboard cursor's row.
     pub fn cursor(&self) -> Option<&str> {
         self.cursor.as_deref()
+    }
+    /// The focused cell's column, by id: `None` until the keyboard moves off the first column.
+    pub fn focused_column(&self) -> Option<&str> {
+        self.column.as_deref()
+    }
+    /// Puts the cursor on `row` and the focused cell on `column` (Left and Right then start
+    /// from there). Scroll `row` into view with `tx.scroll_into_view_in` first if it may be out.
+    pub fn focus_cell(&mut self, row: impl Into<String>, column: impl Into<String>) {
+        self.select(row);
+        self.column = Some(column.into());
+    }
+    /// The focused column's index among `columns`: 0 when it names none of them.
+    fn column_index(&self, columns: &[TableColumn]) -> usize {
+        self.column.as_deref().and_then(|c| columns.iter().position(|col| col.id == c)).unwrap_or(0)
     }
     /// Selects `id` alone and puts the cursor on it.
     pub fn select(&mut self, id: impl Into<String>) {
@@ -368,8 +387,9 @@ impl TableState {
         self.cursor_hint.set(i);
     }
 
-    /// Applies a key to `len` rows named by `id_at`. Returns `Some(row)` for Return on a row.
-    fn handle_key(&mut self, ev: &KeyEvent, len: usize, id_at: &IdAt<'_>, tx: &mut Tx) -> KeyOutcome {
+    /// Applies a key to `len` rows named by `id_at`, over `columns` left to right. Returns
+    /// `Open(row)` for Return on a row.
+    fn handle_key(&mut self, ev: &KeyEvent, len: usize, columns: &[TableColumn], id_at: &IdAt<'_>, tx: &mut Tx) -> KeyOutcome {
         let m = ev.mods;
         if len == 0 || m.alt || m.ctrl && !m.cmd || m.logo && !m.cmd {
             return KeyOutcome::Ignored;
@@ -380,6 +400,19 @@ impl TableState {
         }
         if m.cmd {
             return KeyOutcome::Ignored;
+        }
+        // Left and Right move the focused cell across the cursor's row, as a grid does. The row
+        // does not change, so no selection callback runs; the cursor stays where it was.
+        if let Key::Left | Key::Right = ev.key {
+            if columns.len() <= 1 {
+                return KeyOutcome::Ignored;
+            }
+            let at = self.column_index(columns);
+            let next = if ev.key == Key::Left { at.saturating_sub(1) } else { (at + 1).min(columns.len() - 1) };
+            if next != at {
+                self.column = Some(columns[next].id.clone());
+            }
+            return KeyOutcome::Handled;
         }
         let at = self.cursor_row(len, id_at);
         let page = ((self.viewport / self.row_height.max(1.0)).floor() as usize).saturating_sub(1).max(1);
@@ -497,6 +530,7 @@ pub struct Table<S> {
     empty: Option<String>,
     style: Option<TableStyle>,
     name: Option<String>,
+    disabled: bool,
 }
 
 impl<S: 'static> Table<S> {
@@ -523,6 +557,7 @@ impl<S: 'static> Table<S> {
             empty: None,
             style: None,
             name: None,
+            disabled: false,
         }
     }
     pub fn column(mut self, c: TableColumn) -> Self {
@@ -581,6 +616,13 @@ impl<S: 'static> Table<S> {
         self.name = Some(n.into());
         self
     }
+    /// A table that reports something the user cannot change: it leaves the tab order, takes
+    /// no keys, no presses, no sorting and no column resizing, reports itself disabled, and
+    /// dims to the kit's disabled weight. The rows still read.
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
 
     /// The table, filling the height its parent gives it.
     pub fn build(self, s: &S, k: &Kit) -> El {
@@ -599,7 +641,9 @@ impl<S: 'static> Table<S> {
             empty,
             style,
             name,
+            disabled,
         } = self;
+        let interactive = !disabled;
         let mut style = style.unwrap_or_else(|| TableStyle::from_kit(k));
         if compact {
             style.row_height = COMPACT_ROW;
@@ -613,7 +657,7 @@ impl<S: 'static> Table<S> {
             columns.iter().map(|c| state.column_width(&c.id).map_or(c.width, |w| Width::Fixed(c.clamp(w)))).collect(),
         );
 
-        let header = header_row(k, state, &columns, &sizes, &style, on_sort.clone(), get, get_mut);
+        let header = header_row(k, state, &columns, &sizes, &style, on_sort.clone(), get, get_mut, interactive);
 
         let cols = columns.clone();
         let sz = sizes.clone();
@@ -622,26 +666,42 @@ impl<S: 'static> Table<S> {
         let focus = k.c.border_focus;
         // Mixed once per build rather than once per visible row on every commit.
         let hover_row = style.stripe.mix(style.selected, 0.5);
+        let press_row = press_over(hover_row, k.c.pressed);
         let build_row = move |s: &S, i: usize| -> El {
             let st = get(s);
             let id = row_id(s, i);
             let selected = st.is_selected(&id);
+            let cursor_row = st.cursor.as_deref() == Some(id.as_ref());
+            let focused_cell = st.column_index(&cols);
             let mut r =
                 row().key(id.to_string()).role("row").focus_selected(selected).w_full().h(style.row_height).center_y();
             r = if selected {
                 r.fill(style.selected)
             } else if zebra && i % 2 == 1 {
-                r.fill(style.stripe).hover(hover_row)
+                if interactive {
+                    r.fill(style.stripe).hover(hover_row).press(press_row)
+                } else {
+                    r.fill(style.stripe)
+                }
+            } else if interactive {
+                r.hover(hover_row).press(press_row)
             } else {
-                r.hover(hover_row)
+                r
             };
-            if st.multi && st.cursor.as_deref() == Some(id.as_ref()) {
-                r = r.outline(1.0, -1.0, focus);
-            }
             // Zipped rather than indexed: no bounds check per cell on a long row.
-            for (c, w) in cols.iter().zip(sz.iter()) {
+            for (j, (c, w)) in cols.iter().zip(sz.iter()).enumerate() {
                 let content = cell.as_ref().map_or_else(|| Cell::text(""), |f| f(s, i, &c.id));
-                r = r.child(cell_el(c, *w, content, &style).key(c.id.clone()));
+                let mut cell = cell_el(c, *w, content, &style).key(c.id.clone());
+                // The focused cell of the cursor's row draws the keyboard ring inside its own
+                // edge (two points in, under the cell's 8 to 10 points of padding), and only
+                // while the table itself holds the keyboard: no ring covers a value.
+                if cursor_row && j == focused_cell && interactive {
+                    cell = cell.focus_ring(2.0, -2.0, focus);
+                }
+                r = r.child(cell);
+            }
+            if !interactive {
+                return r;
             }
             let sel = sel.clone();
             r = r.on_press_tx(move |s: &mut S, tx: &mut Tx| {
@@ -692,7 +752,7 @@ impl<S: 'static> Table<S> {
                 st.row_height = style.row_height;
             })
             .child(rows);
-        let mut root = col().key(state.key.clone()).role("grid").focusable(true).w_full().clip_soft(0.0);
+        let mut root = col().key(state.key.clone()).role("grid").focusable(interactive).w_full().clip_soft(0.0);
         if let Some(n) = name {
             root = root.label(n);
         }
@@ -700,31 +760,42 @@ impl<S: 'static> Table<S> {
         if let Some(id) = &state.cursor {
             root = root.active_descendant(id.clone());
         }
-        root = root.on_key(move |s: &mut S, ev: &KeyEvent, tx: &mut Tx| {
-            let n = len(s);
-            let mut st = std::mem::take(get_mut(s));
-            let out = st.handle_key(ev, n, &|j| row_id(s, j), tx);
-            let cursor = st.cursor.clone();
-            *get_mut(s) = st;
-            match out {
-                KeyOutcome::Ignored => false,
-                KeyOutcome::Handled => true,
-                KeyOutcome::Moved => {
-                    if let (Some(f), Some(id)) = (&on_select, cursor) {
-                        f(s, &id, tx);
+        if !interactive {
+            // The flat well a disabled field takes, so the state is in the fill at 96 DPI and
+            // not only in a whole-tree fade.
+            root = root.disabled(true).fill(k.c.surface_disabled).border(1.0, k.c.border_disabled);
+        } else if state.cursor.is_none() {
+            // With no cursor yet there is no focused cell to ring, so the table rings itself.
+            root = root.focus_ring(2.0, 1.0, focus);
+        }
+        if interactive {
+            let key_columns = columns.clone();
+            root = root.on_key(move |s: &mut S, ev: &KeyEvent, tx: &mut Tx| {
+                let n = len(s);
+                let mut st = std::mem::take(get_mut(s));
+                let out = st.handle_key(ev, n, &key_columns, &|j| row_id(s, j), tx);
+                let cursor = st.cursor.clone();
+                *get_mut(s) = st;
+                match out {
+                    KeyOutcome::Ignored => false,
+                    KeyOutcome::Handled => true,
+                    KeyOutcome::Moved => {
+                        if let (Some(f), Some(id)) = (&on_select, cursor) {
+                            f(s, &id, tx);
+                        }
+                        true
                     }
-                    true
-                }
-                KeyOutcome::Open(r) => {
-                    if let Some(f) = &on_open {
-                        let id = row_id(s, r).into_owned();
-                        f(s, &id, tx);
+                    KeyOutcome::Open(r) => {
+                        if let Some(f) = &on_open {
+                            let id = row_id(s, r).into_owned();
+                            f(s, &id, tx);
+                        }
+                        true
                     }
-                    true
                 }
-            }
-        })
-        .child(header);
+            });
+        }
+        root = root.child(header);
         // No rows: the message takes the height they would have, instead of a scroll view with
         // nothing to scroll.
         root = match empty.filter(|_| count == 0) {
@@ -792,6 +863,7 @@ fn header_row<S: 'static>(
     on_sort: Option<SortFn<S>>,
     get: fn(&S) -> &TableState,
     get_mut: fn(&mut S) -> &mut TableState,
+    interactive: bool,
 ) -> El {
     let _ = get;
     let mut h = row()
@@ -838,19 +910,21 @@ fn header_row<S: 'static>(
                 tx.live_only();
             }
         });
-        if c.sortable {
+        if c.sortable && interactive {
             let id = c.id.clone();
             let on_sort = on_sort.clone();
-            cell = cell.cursor(Cursor::Pointer).hover(k.c.hover).on_press_tx(move |s: &mut S, tx: &mut Tx| {
-                let st = get_mut(s);
-                let dir = st.next_sort(&id);
-                st.set_sort(id.clone(), dir);
-                if let Some(f) = &on_sort {
-                    f(s, &id, dir, tx);
-                }
-            });
+            cell = cell.cursor(Cursor::Pointer).hover(k.c.hover).press(press_over(k.c.hover, k.c.pressed)).on_press_tx(
+                move |s: &mut S, tx: &mut Tx| {
+                    let st = get_mut(s);
+                    let dir = st.next_sort(&id);
+                    st.set_sort(id.clone(), dir);
+                    if let Some(f) = &on_sort {
+                        f(s, &id, dir, tx);
+                    }
+                },
+            );
         }
-        if c.resizable {
+        if c.resizable && interactive {
             cell = cell.child(resize_handle(c.clone(), get_mut, style.rule, j == last));
         } else if j != last {
             cell = cell.child(
@@ -979,5 +1053,135 @@ mod tests {
         st.set_sort("size", SortDir::Ascending);
         assert_eq!(st.next_sort("size"), SortDir::Descending);
         assert_eq!(st.next_sort("name"), SortDir::Ascending, "another column starts ascending");
+    }
+
+    struct Ledger {
+        rows: Vec<(&'static str, &'static str)>,
+        table: TableState,
+        selected: usize,
+        off: bool,
+    }
+
+    fn ledger_view(s: &Ledger, _: &mut rune::Cx<Ledger>) -> El {
+        Table::new(
+            |s: &Ledger| &s.table,
+            |s: &mut Ledger| &mut s.table,
+            |s: &Ledger| s.rows.len(),
+            |s: &Ledger, i| Cow::Borrowed(s.rows[i].0),
+        )
+        .column(TableColumn::new("name", "Name"))
+        .column(TableColumn::new("size", "Size").width(80.0).sortable())
+        .cell(|s: &Ledger, i, col| match col {
+            "name" => Cell::text(s.rows[i].0),
+            _ => Cell::text(s.rows[i].1).mono(),
+        })
+        .on_sort(|s: &mut Ledger, col, dir, _| s.table.set_sort(col.to_owned(), dir))
+        .on_select(|s: &mut Ledger, _, _| s.selected += 1)
+        .disabled(s.off)
+        .build(s, &Kit::win7(false))
+        .size(320.0, 200.0)
+    }
+
+    fn ledger() -> rune::Runtime<Ledger> {
+        let app = Ledger {
+            rows: vec![("readme", "1 KB"), ("build", "2 MB"), ("notes", "3 KB")],
+            table: TableState::new(),
+            selected: 0,
+            off: false,
+        };
+        let mut rt = rune::Runtime::new(app, ledger_view, (320.0, 200.0), rune::Env::new(true, 1.0));
+        rt.frame(0.0);
+        rt.frame(1.0 / 60.0);
+        rt
+    }
+
+    fn click_row(rt: &mut rune::Runtime<Ledger>, key: &str) {
+        let (x, y) = rt.find(key).unwrap_or_else(|| panic!("no row {key}"));
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(0.0);
+        rt.frame(1.0 / 60.0);
+    }
+
+    fn press(rt: &mut rune::Runtime<Ledger>, key: Key) {
+        rt.key(KeyEvent { key, mods: rune::Mods::default() });
+        rt.frame(0.0);
+        rt.frame(1.0 / 60.0);
+    }
+
+    #[test]
+    fn left_and_right_move_the_focused_cell_across_the_row() {
+        let mut rt = ledger();
+        click_row(&mut rt, "build");
+        assert_eq!(rt.state.table.cursor(), Some("build"), "the press put the cursor on the row");
+        assert_eq!(rt.state.table.focused_column(), None, "the first column is the one it starts on");
+        assert_eq!(rt.state.selected, 1);
+        press(&mut rt, Key::Right);
+        assert_eq!(rt.state.table.focused_column(), Some("size"), "Right steps to the next column");
+        assert_eq!(rt.state.table.cursor(), Some("build"), "and keeps the row");
+        assert_eq!(rt.state.selected, 1, "moving across a row runs no selection callback");
+        press(&mut rt, Key::Right);
+        assert_eq!(rt.state.table.focused_column(), Some("size"), "Right stops at the last column");
+        press(&mut rt, Key::Left);
+        assert_eq!(rt.state.table.focused_column(), Some("name"), "Left steps back");
+        press(&mut rt, Key::Left);
+        assert_eq!(rt.state.table.focused_column(), Some("name"), "Left stops at the first");
+    }
+
+    #[test]
+    fn up_and_down_keep_the_focused_column_and_home_and_end_jump_the_rows() {
+        let mut rt = ledger();
+        click_row(&mut rt, "readme");
+        press(&mut rt, Key::Right);
+        press(&mut rt, Key::Down);
+        assert_eq!(rt.state.table.cursor(), Some("build"), "Down moves one row down");
+        assert_eq!(rt.state.table.focused_column(), Some("size"), "the focused cell comes along");
+        press(&mut rt, Key::End);
+        assert_eq!(rt.state.table.cursor(), Some("notes"), "End goes to the last row");
+        assert_eq!(rt.state.table.focused_column(), Some("size"), "still on the same column");
+        press(&mut rt, Key::Home);
+        assert_eq!(rt.state.table.cursor(), Some("readme"), "Home goes to the first");
+    }
+
+    #[test]
+    fn a_disabled_table_takes_no_keys_no_presses_and_no_focus() {
+        let mut rt = ledger();
+        rt.state.off = true;
+        rt.invalidate();
+        for _ in 0..30 {
+            rt.frame(1.0 / 60.0);
+        }
+        let grid = info(&rt, "table").unwrap_or_else(|| panic!("no table"));
+        assert!(!grid.focusable, "a disabled table leaves the tab order: {grid:?}");
+        assert_eq!(grid.fill, Kit::win7(false).c.surface_disabled, "and takes the flat disabled well");
+        click_row(&mut rt, "build");
+        assert_eq!(rt.state.table.cursor(), None, "a press selects nothing");
+        assert_eq!(rt.state.selected, 0, "and runs no handler");
+        press(&mut rt, Key::Down);
+        assert_eq!(rt.state.table.cursor(), None, "the keys reach nothing");
+        let (x, y) = rt.find("size").unwrap_or_else(|| panic!("no header"));
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(0.0);
+        assert_eq!(rt.state.table.sort(), None, "a header click sorts nothing");
+    }
+
+    #[test]
+    fn the_focused_cell_has_padding_for_its_ring_beside_the_value() {
+        let rt = ledger();
+        let els = rt.elements();
+        let cell = els
+            .iter()
+            .find(|e| e.role == "gridcell" && e.key.as_deref() == Some("size"))
+            .unwrap_or_else(|| panic!("no size gridcell"));
+        let value = els
+            .iter()
+            .find(|e| e.role == "text" && e.path.starts_with(&cell.path))
+            .unwrap_or_else(|| panic!("no value in the size cell"));
+        assert!(
+            value.rect[0] >= cell.rect[0] + 2.0 && value.rect[0] + value.rect[2] <= cell.rect[0] + cell.rect[2] - 2.0,
+            "the two point ring drawn inside the cell edge never reaches the value"
+        );
+        assert_eq!(cell.role, "gridcell");
     }
 }

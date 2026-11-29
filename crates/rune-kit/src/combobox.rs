@@ -393,3 +393,124 @@ impl<S: 'static> Combobox<S> {
         popover.child(body).build(k, layer)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use rune::{Cx, El, Env, Key, KeyEvent, Mods, Runtime, col};
+
+    use super::*;
+
+    #[derive(Default)]
+    struct App {
+        combo: ComboboxState,
+        chosen: Vec<String>,
+        off: bool,
+    }
+
+    fn options() -> Vec<ComboboxOption> {
+        vec![
+            ComboboxOption::new("apple", "Apple"),
+            ComboboxOption::new("pear", "Pear"),
+            ComboboxOption::new("plum", "Plum"),
+        ]
+    }
+
+    fn view(s: &App, _: &mut Cx<App>) -> El {
+        let k = Kit::win7(false);
+        let mut layer = Vec::new();
+        let options = options();
+        let combo = Combobox::new("fruit", &s.combo, &options, |s: &mut App| &mut s.combo)
+            .label("Fruit")
+            .disabled(s.off)
+            .on_choose(|s: &mut App, id, _| s.chosen.push(id.to_owned()))
+            .build(&k, &mut layer);
+        crate::root(col().w(360.0).items_start().child(combo), layer)
+    }
+
+    fn mounted(app: App) -> Runtime<App> {
+        let mut rt = Runtime::new(app, view, (400.0, 300.0), Env::new(true, 1.0));
+        rt.frame(0.0);
+        rt.frame(1.0 / 60.0);
+        rt
+    }
+
+    fn at<S>(rt: &Runtime<S>, key: &str) -> Option<rune::ElementInfo> {
+        rt.elements().into_iter().find(|e| e.key.as_deref() == Some(key))
+    }
+
+    fn open(rt: &mut Runtime<App>) {
+        let (x, y) = rt.find("fruit-value-trigger").unwrap_or_else(|| panic!("no trigger"));
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(0.0);
+        rt.frame(1.0 / 60.0);
+    }
+
+    fn key(rt: &mut Runtime<App>, k: Key) {
+        rt.key(KeyEvent { key: k, mods: Mods::default() });
+        rt.frame(0.0);
+        rt.frame(1.0 / 60.0);
+    }
+
+    #[test]
+    fn escape_closes_the_combobox_and_chooses_nothing() {
+        let mut rt = mounted(App::default());
+        open(&mut rt);
+        assert!(rt.state.combo.open, "the press opened it");
+        assert!(at(&rt, "search").is_some(), "and mounted its search field");
+        key(&mut rt, Key::Escape);
+        assert!(!rt.state.combo.open, "Escape closed it");
+        assert!(rt.state.chosen.is_empty(), "without choosing");
+    }
+
+    #[test]
+    fn typing_filters_the_rows_and_enter_chooses_the_highlighted_one() {
+        let mut rt = mounted(App::default());
+        open(&mut rt);
+        let els = rt.elements();
+        let search = els.iter().find(|e| e.key.as_deref() == Some("search")).unwrap_or_else(|| panic!("no search")).path.clone();
+        let focused = els.into_iter().find(|e| e.focused);
+        assert!(
+            focused.is_some_and(|e| e.path.starts_with(&search)),
+            "the open search field holds the keyboard"
+        );
+        for c in ["p", "l"] {
+            key(&mut rt, Key::Text(c.into()));
+        }
+        assert_eq!(rt.state.combo.search.text, "pl", "the query reaches the model");
+        key(&mut rt, Key::Enter);
+        assert!(!rt.state.combo.open, "Enter closes the popover");
+        assert_eq!(rt.state.chosen, ["plum"], "choosing the first row the filter left");
+        open(&mut rt);
+        assert_eq!(rt.state.combo.search.text, "", "reopening starts from an empty search");
+    }
+
+    #[test]
+    fn the_arrows_move_the_highlight_and_home_and_end_jump_the_list() {
+        let mut rt = mounted(App::default());
+        open(&mut rt);
+        key(&mut rt, Key::Down);
+        assert_eq!(rt.state.combo.active.as_deref(), Some("pear"), "Down steps from the current choice");
+        key(&mut rt, Key::End);
+        assert_eq!(rt.state.combo.active.as_deref(), Some("plum"), "End goes to the last row");
+        key(&mut rt, Key::Home);
+        assert_eq!(rt.state.combo.active.as_deref(), Some("apple"), "Home goes to the first");
+        key(&mut rt, Key::Up);
+        assert_eq!(rt.state.combo.active.as_deref(), Some("plum"), "Up from the first wraps to the last");
+        assert!(rt.state.combo.open, "moving the highlight closes nothing");
+        assert!(rt.state.chosen.is_empty(), "and chooses nothing");
+    }
+
+    #[test]
+    fn a_disabled_combobox_is_not_focusable_and_never_opens() {
+        let mut rt = mounted(App { off: true, ..App::default() });
+        let trigger = at(&rt, "fruit-value-trigger").unwrap_or_else(|| panic!("no trigger"));
+        assert!(!trigger.focusable, "a disabled combobox leaves the tab order");
+        let (x, y) = (trigger.rect[0] + trigger.rect[2] * 0.5, trigger.rect[1] + trigger.rect[3] * 0.5);
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(0.0);
+        assert!(!rt.state.combo.open, "a press opens nothing");
+        assert!(at(&rt, "search").is_none(), "and no search field is mounted");
+    }
+}

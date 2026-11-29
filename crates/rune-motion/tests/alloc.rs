@@ -4,7 +4,7 @@ use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 
 use rune_motion::prelude::*;
-use rune_motion::{NodeSpec, Prop, PropClass};
+use rune_motion::{NodeSpec, Prop, PropClass, presets};
 
 struct Counting;
 // Per thread: tests run in parallel and must not count each other's allocations.
@@ -71,6 +71,36 @@ fn store_tick_allocates_nothing_in_steady_state() {
     let after = allocs();
     assert!(ticks > 100, "the animations should run for a while ({ticks})");
     assert_eq!(after - before, 0, "{} allocations over {ticks} ticks", after - before);
+}
+
+#[test]
+fn reduced_motion_and_presets_allocate_nothing_per_frame() {
+    let n = 2000;
+    let mut store = AnimationStore::with_capacity(n, 3);
+    store.set_reduced_motion(true);
+    for i in 0..n as u64 {
+        let id = NodeId(i);
+        let preset = presets::ALL[i as usize % presets::ALL.len()];
+        store.set(id, prop::OPACITY, 0.0);
+        store.set(id, X, 0.0);
+        store.animate(id, prop::OPACITY, 1.0, preset);
+        store.animate(id, X, 1.0 + i as f32, preset);
+    }
+    let mut t = 0.0;
+    for _ in 0..3 {
+        t += 1.0 / 120.0;
+        store.tick_at(t);
+    }
+    let before = allocs();
+    let mut ticks = 0;
+    while store.active_len() > 0 && ticks < 2000 {
+        t += 1.0 / 120.0;
+        store.tick_at(t);
+        ticks += 1;
+    }
+    assert!(ticks > 10, "the reduced fades should run for a while ({ticks})");
+    let spent = allocs() - before;
+    assert_eq!(spent, 0, "{spent} allocations over {ticks} reduced-motion ticks");
 }
 
 #[test]

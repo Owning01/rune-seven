@@ -139,6 +139,13 @@ fn animated_value_retargets_keeping_velocity() {
     assert!((d.sample(30.0) - d.target()).abs() < 1e-2);
 }
 
+/// `math.rs` ships two deterministic paths: fused multiply-add on aarch64 and x86-64-v3
+/// (`target-feature=+fma`), and an equally accurate non-fused fallback on baseline x86-64.
+/// Each path is bit-identical across hosts, but the two differ in the last f32 bits by design,
+/// so the golden carries one hash per path. A change in the retarget math fails both.
+const GOLDEN_FUSED_MATH: u64 = 15_969_925_884_686_696_054;
+const GOLDEN_NON_FUSED_MATH: u64 = 10_396_150_247_033_498_793;
+
 /// Bit-exact golden for `animate_to`/`release` across every curve kind, so a refactor of the
 /// lane restart can't drift the numbers.
 #[test]
@@ -165,7 +172,96 @@ fn animated_retarget_golden() {
         mix(tg.x);
         mix(tg.y);
     }
-    assert_eq!(h, 15_969_925_884_686_696_054, "golden hash");
+    assert!(
+        h == GOLDEN_FUSED_MATH || h == GOLDEN_NON_FUSED_MATH,
+        "golden hash {h}: matches neither the fused ({GOLDEN_FUSED_MATH}) nor the non-fused \
+         ({GOLDEN_NON_FUSED_MATH}) reference, so retargeting drifted"
+    );
+}
+
+#[test]
+fn a_mid_flight_retarget_keeps_the_exact_velocity_at_its_boundary() {
+    let mut a = Animated::new(0.0f32);
+    a.animate_to(200.0, motion::GLIDE, 0.0);
+    let t = 0.06;
+    let (x, v) = (a.sample(t), a.velocity(t));
+    assert!(v > 100.0, "retarget while it is really moving: v={v}");
+    a.animate_to(-50.0, motion::GLIDE, t);
+    assert!((a.sample(t) - x).abs() < 1e-4, "position jumped: {x} -> {}", a.sample(t));
+    assert!((a.velocity(t) - v).abs() < 1e-3, "velocity jumped: {v} -> {}", a.velocity(t));
+    assert_eq!(a.target(), -50.0);
+    // A release is the same restart with an explicit velocity; it keeps that velocity exactly.
+    let mut b = Animated::new(0.0f32);
+    b.animate_to(200.0, motion::GLIDE, 0.0);
+    let t = 0.06;
+    let x = b.sample(t);
+    b.release(25.0, -800.0, motion::GLIDE, t);
+    assert!((b.sample(t) - x).abs() < 1e-4);
+    assert!((b.velocity(t) - 25.0).abs() < 1e-3, "{}", b.velocity(t));
+}
+
+/// A spring accelerates; it never steps its velocity. Each frame's velocity change must stay
+/// inside the analytic bound |a|·dt for the spring at both ends of the frame. A retarget that
+/// dropped velocity would break it by an order of magnitude.
+#[test]
+fn frame_to_frame_velocity_of_a_retargeted_spring_stays_under_its_acceleration_bound() {
+    let dt = 1.0f32 / 120.0;
+    let spring = Spring::new(0.2, 0.0);
+    let (w, z) = (spring.omega(), spring.zeta());
+    let accel = |x: f32, v: f32, target: f32| (-w * w * (x - target) - 2.0 * z * w * v).abs();
+    let mut a = Animated::new(0.0f32);
+    a.animate_to(200.0, spring, 0.0);
+    let (mut px, mut pv, mut pt) = (a.sample(0.0), a.velocity(0.0), 200.0f32);
+    let mut worst = 0.0f32;
+    for k in 1..=60 {
+        let t = f64::from(k) * f64::from(dt);
+        if k == 8 {
+            // A small target correction mid-flight: the spring is at ~1800 units/s here.
+            a.animate_to(150.0, spring, t);
+        }
+        let (x, v) = (a.sample(t), a.velocity(t));
+        let target = a.target();
+        // 5% covers how the acceleration itself varies inside the frame.
+        let bound = 1.05 * dt * accel(px, pv, pt).max(accel(x, v, target)) + 1e-3;
+        let step = (v - pv).abs();
+        assert!(step <= bound + 1e-3, "frame {k}: |dv|={step} > {bound} (v {pv} -> {v})");
+        if k == 8 {
+            // The retarget frame: the spring decelerates, it does not drop to rest. A reset here
+            // would have lost all of `pv` (~1800 units/s) in one frame.
+            assert!(step < 0.2 * pv.abs(), "velocity dropped from {pv} to {v}");
+        }
+        worst = worst.max(step);
+        px = x;
+        pv = v;
+        pt = target;
+    }
+    // Not vacuous: the spring's own acceleration (the launch, ~1600 units/s per frame) is the
+    // largest step, so the bound above was exercised, not skipped by a flat curve.
+    assert!(worst > 500.0, "the spring never accelerated: {worst}");
+}
+
+#[test]
+fn the_store_retargets_a_spring_without_measurable_velocity_error() {
+    use rune_motion::{NodeId, Prop, PropClass};
+    const X: Prop<f32> = Prop::custom(64, PropClass::Spatial);
+    let mut s = AnimationStore::new();
+    s.audit_retargets(true);
+    s.set(NodeId(1), X, 0.0);
+    s.animate(NodeId(1), X, 200.0, motion::SETTLE);
+    s.tick_at(0.05);
+    let Some(before) = s.velocity(NodeId(1), X) else { panic!("velocity track") };
+    s.animate(NodeId(1), X, -50.0, motion::SETTLE);
+    s.tick_at(0.05);
+    let Some(after) = s.velocity(NodeId(1), X) else { panic!("velocity track") };
+    assert!(before > 100.0, "retarget mid-flight: {before}");
+    assert!((after - before).abs() < 1e-3, "velocity jumped: {before} -> {after}");
+    let audit = s.take_retarget_audit();
+    assert_eq!(audit.lanes, 1);
+    assert!(audit.max_velocity_error < 1e-3, "audit: {}", audit.max_velocity_error);
+    // And the new trajectory is the old spring re-aimed, not a restart from rest.
+    s.tick_at(0.11);
+    let Some(later) = s.velocity(NodeId(1), X) else { panic!("velocity track") };
+    assert!(later < after, "it is decelerating toward the new target");
 }
 
 #[test]

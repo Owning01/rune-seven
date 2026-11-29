@@ -1,9 +1,10 @@
 //! A plain theme derived from Rune's core neutral tokens (`rune::tok`), so the kit renders
 //! without any brand. Real apps use a theme crate (e.g. `rune-theme-opencode`).
 
-use rune::{Color, Shadow, TextStyle, oklch, oklcha, tok};
+use rune::{Color, Shadow, oklch, oklcha, tok};
 
-use crate::kit::{Elevation, Kit, Motion, Palette, Radius, StateColors, Type};
+use crate::kit::{Elevation, Kit, Motion, Palette, Radius, StateColors};
+use crate::typography::{BASE, RATIO, type_scale};
 
 fn ring(c: Color) -> Shadow {
     Shadow { spread: 0.5, color: c, ..Shadow::default() }
@@ -107,26 +108,14 @@ impl Kit {
             md: vec![drop(4.0, 8.0, t.shadow_soft)],
             knob: vec![drop(1.0, 3.0, t.knob_shadow)],
         };
-        let ui = TextStyle::new(13.0, 400.0).lh(20.0);
         Kit {
             dark,
             c,
             elevation,
             glyph: crate::glyphs::DEFAULT,
-            ty: Type {
-                ui,
-                ui_medium: TextStyle { weight: 500.0, ..ui },
-                ui_compact: ui.lh(16.0),
-                small: TextStyle::new(11.0, 400.0).lh(12.0),
-                small_medium: TextStyle::new(11.0, 500.0).lh(12.0),
-                body: TextStyle::new(14.0, 400.0).lh(21.0),
-                body_medium: TextStyle::new(14.0, 500.0).lh(21.0),
-                text_small: TextStyle::new(13.0, 400.0).lh(19.5),
-                text_small_medium: TextStyle::new(13.0, 500.0).lh(19.5),
-                text_xsmall: TextStyle::new(12.0, 400.0).lh(18.0),
-                text_xsmall_medium: TextStyle::new(12.0, 500.0).lh(18.0),
-                mono: TextStyle::new(12.0, 400.0).mono().lh(18.0),
-            },
+            // One modular scale, whole-point sizes and lines: no token is hand-built here, so
+            // a 19.5-point line can never land between two 96 DPI rows.
+            ty: type_scale(BASE, RATIO),
             radius: Radius { xs: 2.0, sm: 4.0, md: 6.0, lg: 8.0, xl: 10.0 },
             motion: Motion {
                 control: tok::motion::SNAPPY,

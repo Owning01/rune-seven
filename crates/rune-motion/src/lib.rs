@@ -38,6 +38,7 @@ mod keyframes;
 mod layer;
 mod looping;
 pub mod math;
+pub mod presets;
 mod props;
 mod scene;
 mod sequence;
@@ -82,6 +83,7 @@ pub use layer::Eps;
 pub use looping::LoopKind;
 pub use looping::LoopSpec;
 pub use looping::LoopTrack;
+pub use presets::Preset;
 pub use props::NodeId;
 pub use props::Prop;
 pub use props::PropClass;
@@ -169,5 +171,6 @@ pub mod prelude {
     pub use crate::Vec2;
     pub use crate::Velocity;
     pub use crate::motion;
+    pub use crate::presets;
     pub use crate::prop;
 }

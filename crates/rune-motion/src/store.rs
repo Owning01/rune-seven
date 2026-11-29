@@ -433,9 +433,56 @@ impl AnimationStore {
         self.pixel_scale
     }
 
-    /// The OS Reduce Motion setting. Applied per property class to every new animation.
+    /// The OS Reduce Motion setting (`PerfProfile::prefers_reduced_motion` on the renderer side
+    /// reaches here). Every new animation is mapped by its property class (see
+    /// [`PropClass::reduce`]), and turning it on lands what is already running on its final
+    /// target in the same frame, delayed starts included: no travel is left mid-flight.
+    ///
+    /// New animations follow that per-class rule: movement, scale, rotation, shape and blur
+    /// collapse to the final state at once; opacity, colour and presence take the short
+    /// crossfade, which is a fade, never travel. Whatever was already in flight when the setting
+    /// turns on is cut to its final target, since it was travelling under the old rule.
     pub fn set_reduced_motion(&mut self, on: bool) {
+        if on == self.reduced_motion {
+            return;
+        }
         self.reduced_motion = on;
+        if on {
+            self.land_all();
+        }
+    }
+
+    /// Lands every running animation on its final target now: pending delays jump to their
+    /// target, additive layers and velocities are dropped, and each track reports
+    /// [`MotionEvent::Settled`] (plus `Completed { finished: true }` when it carried a token).
+    /// Reduce Motion calls this when it turns on, so nothing keeps travelling after the change.
+    pub fn land_all(&mut self) {
+        while !self.active.is_empty() {
+            let t = self.active[self.active.len() - 1] as usize;
+            let (l0, n) = (self.t_lane0[t] as usize, self.t_n[t] as usize);
+            for l in l0..l0 + n {
+                let target = self.final_target(l);
+                self.cancel_pending(l);
+                self.free_extra(l);
+                self.l_layer[l] = Layer::REST;
+                self.l_curve[l] = Curve::Instant;
+                self.l_target[l] = target;
+                self.l_value[l] = target;
+                self.l_vel[l] = 0.0;
+            }
+            self.t_next_due[t] = f64::INFINITY;
+            self.t_settle_at[t] = f64::NEG_INFINITY;
+            self.t_held[t] = false;
+            let m = self.t_meta[t];
+            self.events.push(MotionEvent::Settled {
+                track: TrackId { index: t as u32, generation: m.generation },
+                node: m.node,
+                prop: m.prop,
+            });
+            self.take_token(t, true);
+            self.active.pop();
+            self.t_slot[t] = NONE;
+        }
     }
 
     pub fn reduced_motion(&self) -> bool {

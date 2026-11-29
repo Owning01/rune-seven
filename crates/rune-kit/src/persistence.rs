@@ -8,7 +8,13 @@
 //!
 //! [`WindowPrefs`] is the window's own set of keys: theme, text size, sidebar width and last
 //! tab. Load it with [`WindowPrefs::load`] from [`AppStorage::for_app`], change the fields, and
-//! write them back with [`WindowPrefs::save`].
+//! write them back with [`WindowPrefs::save`]. [`WindowPrefs::to_kit`] turns the stored names
+//! into a themed [`Kit`], so a settings screen can change the window without the app matching
+//! strings by hand.
+//!
+//! Every read is tolerant: a missing file, a key from another version, a value out of range or
+//! an unknown accent falls back to the default for that key alone and leaves the rest of the
+//! preferences untouched.
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -16,9 +22,14 @@ use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
+use crate::kit::Kit;
+use crate::win7::{Density, FontScale, Win7Accent};
+
 /// The file [`AppStorage::for_app`] keeps inside the app's folder.
 pub const FILE_NAME: &str = "prefs.cfg";
 
+/// The key [`WindowPrefs::theme`] is stored under.
+pub const KEY_THEME: &str = "window.theme";
 /// The key [`WindowPrefs::dark`] is stored under.
 pub const KEY_DARK: &str = "window.dark";
 /// The key [`WindowPrefs::accent`] is stored under.
@@ -38,6 +49,142 @@ pub const DEFAULT_SIDEBAR_WIDTH: f32 = 260.0;
 pub const MIN_SIDEBAR_WIDTH: f32 = 160.0;
 /// The widest sidebar a stored width is clamped to.
 pub const MAX_SIDEBAR_WIDTH: f32 = 960.0;
+
+/// The appearance the user chose: a fixed light or dark window, or whatever the system reports.
+///
+/// `WindowPrefs::dark` is the appearance in effect and is what [`WindowPrefs::to_kit`] draws;
+/// `Theme::System` records that the choice should follow the host and keeps the last resolved
+/// value until the app calls [`WindowPrefs::set_theme`] or [`WindowPrefs::sync_theme`] with
+/// the system's answer. Windows 7 has no dark mode, so there it resolves to light.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Theme {
+    /// The light appearance.
+    #[default]
+    Light,
+    /// The dark appearance.
+    Dark,
+    /// The host's appearance, resolved by the app.
+    System,
+}
+
+impl Theme {
+    /// The three choices, in the order a settings screen lists them.
+    pub const ALL: [Theme; 3] = [Theme::Light, Theme::Dark, Theme::System];
+
+    /// The name the file stores.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Theme::Light => "light",
+            Theme::Dark => "dark",
+            Theme::System => "system",
+        }
+    }
+
+    /// The theme a stored name means, in either language. Unknown names give `None`, so a
+    /// caller can fall back to the legacy `window.dark` flag.
+    pub fn from_name(name: &str) -> Option<Theme> {
+        match name.trim().to_lowercase().as_str() {
+            "light" | "claro" | "clara" => Some(Theme::Light),
+            "dark" | "oscuro" | "oscura" => Some(Theme::Dark),
+            "system" | "sistema" | "auto" => Some(Theme::System),
+            _ => None,
+        }
+    }
+
+    /// The theme a boolean appearance means: `true` is dark.
+    pub const fn from_dark(dark: bool) -> Theme {
+        if dark { Theme::Dark } else { Theme::Light }
+    }
+
+    /// The appearance this choice draws, with `system_dark` answering for
+    /// [`Theme::System`].
+    pub const fn resolve(self, system_dark: bool) -> bool {
+        match self {
+            Theme::Light => false,
+            Theme::Dark => true,
+            Theme::System => system_dark,
+        }
+    }
+
+    /// The choice's position in [`Theme::ALL`], for a segmented control.
+    pub const fn index(self) -> usize {
+        match self {
+            Theme::Light => 0,
+            Theme::Dark => 1,
+            Theme::System => 2,
+        }
+    }
+
+    /// The choice at `index` in [`Theme::ALL`]; a position past the end gives the default.
+    pub const fn from_index(index: usize) -> Theme {
+        match index {
+            1 => Theme::Dark,
+            2 => Theme::System,
+            _ => Theme::Light,
+        }
+    }
+}
+
+/// The stored name of an accent scheme, for [`WindowPrefs::accent`].
+pub const fn accent_name(accent: Win7Accent) -> &'static str {
+    match accent {
+        Win7Accent::Cobalt => "cobalt",
+        Win7Accent::Emerald => "emerald",
+        Win7Accent::Amber => "amber",
+        Win7Accent::Crimson => "crimson",
+        Win7Accent::Slate => "slate",
+        Win7Accent::Violet => "violet",
+        Win7Accent::Teal => "teal",
+    }
+}
+
+/// The accent scheme a stored name means; an unknown name gives `None`.
+pub fn accent_from_name(name: &str) -> Option<Win7Accent> {
+    let name = name.trim().to_lowercase();
+    Win7Accent::ALL.into_iter().find(|accent| accent_name(*accent) == name)
+}
+
+/// The stored name of a density, for [`WindowPrefs::density`].
+pub const fn density_name(density: Density) -> &'static str {
+    match density {
+        Density::Compact => "compact",
+        Density::Standard => "standard",
+        Density::Comfortable => "comfortable",
+    }
+}
+
+/// The density a stored name means, in either language; an unknown name gives `None`.
+pub fn density_from_name(name: &str) -> Option<Density> {
+    match name.trim().to_lowercase().as_str() {
+        "compact" | "compacta" | "compacto" | "densa" => Some(Density::Compact),
+        "comfortable" | "comoda" | "cómoda" | "comodo" | "cómodo" | "amplia" => {
+            Some(Density::Comfortable)
+        }
+        "standard" | "estandar" | "estándar" | "normal" => Some(Density::Standard),
+        _ => None,
+    }
+}
+
+/// The stored name of a font scale, for [`WindowPrefs::font_scale`].
+pub const fn font_scale_name(scale: FontScale) -> &'static str {
+    match scale {
+        FontScale::Small => "92%",
+        FontScale::Normal => "100%",
+        FontScale::Large => "115%",
+    }
+}
+
+/// The font scale a stored name means, in either language; an unknown name gives `None`.
+pub fn font_scale_from_name(name: &str) -> Option<FontScale> {
+    match name.trim().to_lowercase().as_str() {
+        "92%" | "90%" | "small" | "pequeno" | "pequeño" | "chico" | "chica" => {
+            Some(FontScale::Small)
+        }
+        "100%" | "normal" | "standard" | "estandar" | "estándar" => Some(FontScale::Normal),
+        "115%" | "large" | "grande" => Some(FontScale::Large),
+        _ => None,
+    }
+}
 
 /// A flat map of preferences, read once from a file and written atomically.
 ///
@@ -165,7 +312,11 @@ impl AppStorage {
 /// The window's own preferences: theme, text size, sidebar width and the tab it opens on.
 #[derive(Clone, Debug, PartialEq)]
 pub struct WindowPrefs {
-    /// Whether the window draws its dark theme.
+    /// The appearance the user chose. [`WindowPrefs::dark`] is the one in effect.
+    pub theme: Theme,
+    /// Whether the window draws its dark theme. This is what [`WindowPrefs::to_kit`] reads;
+    /// [`WindowPrefs::set_theme`] and [`WindowPrefs::load`] keep it in step with
+    /// [`WindowPrefs::theme`].
     pub dark: bool,
     /// The accent colour, by the name the theme gives it.
     pub accent: String,
@@ -183,9 +334,10 @@ pub struct WindowPrefs {
 impl Default for WindowPrefs {
     fn default() -> WindowPrefs {
         WindowPrefs {
+            theme: Theme::Light,
             dark: false,
             accent: "opencode".to_owned(),
-            density: "comfortable".to_owned(),
+            density: "standard".to_owned(),
             font_scale: "100%".to_owned(),
             sidebar_width: DEFAULT_SIDEBAR_WIDTH,
             last_tab: 0,
@@ -196,11 +348,22 @@ impl Default for WindowPrefs {
 impl WindowPrefs {
     /// What `storage` holds, with [`WindowPrefs::default`] for every key that is missing or
     /// malformed.
+    ///
+    /// `window.dark` is the appearance in effect, so a file written before `window.theme`
+    /// existed keeps its theme. `window.theme` only adds the [`Theme::System`] choice; a
+    /// light or dark name there is ignored in favour of the effective flag, which is what the
+    /// window actually drew.
     pub fn load(storage: &AppStorage) -> WindowPrefs {
         let defaults = WindowPrefs::default();
         let width = storage.get_f32(KEY_SIDEBAR_WIDTH, defaults.sidebar_width);
+        let dark = storage.get_bool(KEY_DARK, defaults.dark);
+        let theme = match storage.get(KEY_THEME).as_deref().and_then(Theme::from_name) {
+            Some(Theme::System) => Theme::System,
+            _ => Theme::from_dark(dark),
+        };
         WindowPrefs {
-            dark: storage.get_bool(KEY_DARK, defaults.dark),
+            theme,
+            dark,
             accent: storage.get_or(KEY_ACCENT, &defaults.accent),
             density: storage.get_or(KEY_DENSITY, &defaults.density),
             font_scale: storage.get_or(KEY_FONT_SCALE, &defaults.font_scale),
@@ -214,7 +377,18 @@ impl WindowPrefs {
     }
 
     /// Records every field in `storage` and writes the file.
+    ///
+    /// Keys this struct does not know — one from an older or newer version of the app — stay
+    /// in the store and are written back unchanged. The theme is stored as the appearance in
+    /// effect, so a caller that only changes [`WindowPrefs::dark`] still loads the same
+    /// appearance next time.
     pub fn save(&self, storage: &AppStorage) -> io::Result<()> {
+        let theme = if self.theme == Theme::System {
+            Theme::System
+        } else {
+            Theme::from_dark(self.dark)
+        };
+        storage.set(KEY_THEME, theme.name());
         storage.set(KEY_DARK, if self.dark { "true" } else { "false" });
         storage.set(KEY_ACCENT, &self.accent);
         storage.set(KEY_DENSITY, &self.density);
@@ -222,6 +396,79 @@ impl WindowPrefs {
         storage.set(KEY_SIDEBAR_WIDTH, format!("{}", clamp_width(self.sidebar_width)));
         storage.set(KEY_LAST_TAB, self.last_tab.to_string());
         storage.save()
+    }
+
+    /// The accent scheme [`WindowPrefs::accent`] names, or [`Win7Accent::default`] when the
+    /// string is empty or not a scheme this build knows.
+    pub fn accent_scheme(&self) -> Win7Accent {
+        accent_from_name(&self.accent).unwrap_or_default()
+    }
+
+    /// Whether [`WindowPrefs::accent`] names a scheme this build knows. An app uses it to
+    /// replace a value written by another version with its own factory accent instead of
+    /// silently drawing [`Win7Accent::default`].
+    pub fn has_known_accent(&self) -> bool {
+        accent_from_name(&self.accent).is_some()
+    }
+
+    /// The density [`WindowPrefs::density`] names, or [`Density::default`] when the string
+    /// is empty or unknown.
+    pub fn density_kind(&self) -> Density {
+        density_from_name(&self.density).unwrap_or_default()
+    }
+
+    /// The font scale [`WindowPrefs::font_scale`] names, or [`FontScale::default`] when the
+    /// string is empty or unknown. A legacy percentage such as `"150%"` reads as the default:
+    /// the three steps are the only sizes the preset draws.
+    pub fn font_scale_kind(&self) -> FontScale {
+        font_scale_from_name(&self.font_scale).unwrap_or_default()
+    }
+
+    /// Writes an accent scheme into [`WindowPrefs::accent`] under its stored name.
+    pub fn set_accent_scheme(&mut self, accent: Win7Accent) {
+        self.accent = accent_name(accent).to_owned();
+    }
+
+    /// Writes a density into [`WindowPrefs::density`] under its stored name.
+    pub fn set_density(&mut self, density: Density) {
+        self.density = density_name(density).to_owned();
+    }
+
+    /// Writes a font scale into [`WindowPrefs::font_scale`] under its stored name.
+    pub fn set_font_scale(&mut self, scale: FontScale) {
+        self.font_scale = font_scale_name(scale).to_owned();
+    }
+
+    /// Chooses a theme and resolves [`WindowPrefs::dark`] from it: `system_dark` answers
+    /// for [`Theme::System`].
+    pub fn set_theme(&mut self, theme: Theme, system_dark: bool) {
+        self.theme = theme;
+        self.dark = theme.resolve(system_dark);
+    }
+
+    /// Re-resolves [`WindowPrefs::dark`] from the chosen theme, for a [`Theme::System`]
+    /// preference after the host's appearance changed. Other themes keep their fixed look.
+    pub fn sync_theme(&mut self, system_dark: bool) {
+        self.dark = self.theme.resolve(system_dark);
+    }
+
+    /// The theme this preference set draws: [`Kit::win7_with_accent`] for the effective
+    /// appearance and the stored accent, then the stored font scale and density.
+    ///
+    /// Unknown names in the file never fail here: each falls back to its default on its own,
+    /// so a corrupt accent still keeps a valid density and font size.
+    pub fn to_kit(&self) -> Kit {
+        Kit::win7_with_accent(self.dark, self.accent_scheme())
+            .with_font_scale(self.font_scale_kind())
+            .with_density(self.density_kind())
+    }
+
+    /// Applies the font scale and density to a kit the app built itself — one whose appearance
+    /// and accent came from somewhere else. The accent and the appearance live inside the
+    /// kit already, so [`WindowPrefs::to_kit`] is the one-call version for a window that owns
+    /// all three.
+    pub fn apply(&self, kit: Kit) -> Kit {
+        kit.with_font_scale(self.font_scale_kind()).with_density(self.density_kind())
     }
 }
 
@@ -402,7 +649,7 @@ mod tests {
         let storage = AppStorage::at_path(&path);
         let mut prefs = WindowPrefs::load(&storage);
         assert_eq!(prefs, WindowPrefs::default());
-        prefs.dark = true;
+        prefs.set_theme(Theme::Dark, false);
         prefs.accent = "blue".to_owned();
         prefs.density = "compact".to_owned();
         prefs.font_scale = "125%".to_owned();
@@ -440,5 +687,176 @@ mod tests {
         assert_eq!(escaped.parent().and_then(Path::file_name).and_then(|name| name.to_str()), Some(".._escape"));
         assert_eq!(folder_name("   "), "app");
         assert_eq!(folder_name(".."), "app");
+    }
+
+    #[test]
+    fn to_kit_applies_theme_accent_density_and_scale() {
+        let mut prefs = WindowPrefs::default();
+        let plain = prefs.to_kit();
+        assert_eq!(plain.c.bg_accent, Kit::win7(false).c.bg_accent);
+        assert_eq!(plain.ty.ui.size, 13.0);
+        assert_eq!(plain.radius.md, 6.0);
+
+        prefs.set_theme(Theme::Dark, false);
+        prefs.set_accent_scheme(Win7Accent::Emerald);
+        prefs.set_density(Density::Compact);
+        prefs.set_font_scale(FontScale::Large);
+        let k = prefs.to_kit();
+        let expected = Kit::win7_with_accent(true, Win7Accent::Emerald)
+            .with_font_scale(FontScale::Large)
+            .with_density(Density::Compact);
+        assert!(k.dark);
+        assert_eq!(k.c.bg_accent, expected.c.bg_accent);
+        assert_eq!(k.ty.ui.line_height, expected.ty.ui.line_height);
+        assert_eq!(k.radius.md, expected.radius.md);
+        assert!(k.radius.md < Kit::win7(true).radius.md, "Compact shrinks the radii");
+        assert!(k.ty.ui.size > Kit::win7(true).ty.ui.size, "Large grows the type scale");
+
+        let applied = prefs.apply(Kit::win7_with_accent(true, Win7Accent::Emerald));
+        assert_eq!(applied.c.bg_accent, Kit::win7_with_accent(true, Win7Accent::Emerald).c.bg_accent);
+        assert_eq!(applied.ty.ui.size, k.ty.ui.size);
+        assert_eq!(applied.radius.md, k.radius.md);
+    }
+
+    #[test]
+    fn unknown_and_out_of_range_values_keep_defaults_and_the_rest() {
+        let dir = scratch("tolerant");
+        assert!(fs::create_dir_all(&dir).is_ok());
+        let path = dir.join(FILE_NAME);
+        let text = "window.dark=yes\nwindow.accent=chartreuse\nwindow.density=wide\nwindow.font_scale=150%\nwindow.sidebar_width=-5\nwindow.last_tab=3\nfuture.flag=on\nwindow.other=not-a-number\n";
+        assert!(fs::write(&path, text).is_ok());
+        let prefs = WindowPrefs::load(&AppStorage::at_path(&path));
+        assert!(prefs.dark);
+        assert_eq!(prefs.theme, Theme::Dark);
+        assert_eq!(prefs.accent, "chartreuse", "the unknown name is kept for a newer build");
+        assert_eq!(prefs.accent_scheme(), Win7Accent::default(), "a bad accent falls back alone");
+        assert_eq!(prefs.density_kind(), Density::Standard);
+        assert_eq!(prefs.font_scale_kind(), FontScale::Normal);
+        assert_eq!(prefs.sidebar_width, MIN_SIDEBAR_WIDTH, "a negative width is clamped");
+        assert_eq!(prefs.last_tab, 3, "the valid keys survive the bad ones");
+        assert_eq!(AppStorage::at_path(&path).get("future.flag").as_deref(), Some("on"));
+        fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn an_empty_or_binary_file_reads_as_defaults() {
+        let dir = scratch("corrupt");
+        assert!(fs::create_dir_all(&dir).is_ok());
+        let path = dir.join(FILE_NAME);
+        assert!(fs::write(&path, "").is_ok());
+        assert_eq!(WindowPrefs::load(&AppStorage::at_path(&path)), WindowPrefs::default());
+
+        assert!(fs::write(&path, [0xff, 0xfe, 0x00, b'\n', b'=', 0x80, b'\n']).is_ok());
+        assert_eq!(WindowPrefs::load(&AppStorage::at_path(&path)), WindowPrefs::default());
+
+        assert!(fs::write(&path, "basura sin formato\r\nwindow.dark\r\n###\r\n").is_ok());
+        assert_eq!(WindowPrefs::load(&AppStorage::at_path(&path)), WindowPrefs::default());
+        fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn theme_of_another_version_migrates_from_the_dark_flag() {
+        let dir = scratch("theme-migrate");
+        assert!(fs::create_dir_all(&dir).is_ok());
+        let path = dir.join(FILE_NAME);
+
+        // A file written before "window.theme" existed keeps its appearance.
+        assert!(fs::write(&path, "window.dark=true\n").is_ok());
+        let prefs = WindowPrefs::load(&AppStorage::at_path(&path));
+        assert_eq!(prefs.theme, Theme::Dark);
+        assert!(prefs.dark);
+
+        // The effective flag wins over a contradictory light/dark name.
+        assert!(fs::write(&path, "window.dark=false\nwindow.theme=dark\n").is_ok());
+        let prefs = WindowPrefs::load(&AppStorage::at_path(&path));
+        assert_eq!(prefs.theme, Theme::Light);
+        assert!(!prefs.dark);
+
+        // System is the one choice the flag cannot express, so it is kept.
+        assert!(fs::write(&path, "window.dark=true\nwindow.theme=system\n").is_ok());
+        let prefs = WindowPrefs::load(&AppStorage::at_path(&path));
+        assert_eq!(prefs.theme, Theme::System);
+        assert!(prefs.dark, "the last resolved appearance is kept until the app syncs");
+        fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn set_theme_resolves_system_and_round_trips_it() {
+        let dir = scratch("theme-system");
+        let path = dir.join(FILE_NAME);
+        let mut prefs = WindowPrefs::default();
+        prefs.set_theme(Theme::System, true);
+        assert_eq!(prefs.theme, Theme::System);
+        assert!(prefs.dark);
+        prefs.sync_theme(false);
+        assert!(!prefs.dark, "the system's answer moves the effective appearance");
+        prefs.sync_theme(true);
+        assert!(prefs.save(&AppStorage::at_path(&path)).is_ok());
+        let read_back = WindowPrefs::load(&AppStorage::at_path(&path));
+        assert_eq!(read_back.theme, Theme::System);
+        assert!(read_back.dark);
+        fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn unknown_keys_survive_a_load_and_save() {
+        let dir = scratch("unknown-keys");
+        assert!(fs::create_dir_all(&dir).is_ok());
+        let path = dir.join(FILE_NAME);
+        assert!(fs::write(&path, "ui.version=2\nwindow.mystery=x\nwindow.density=compact\n").is_ok());
+        let storage = AppStorage::at_path(&path);
+        let mut prefs = WindowPrefs::load(&storage);
+        prefs.set_font_scale(FontScale::Large);
+        assert!(prefs.save(&storage).is_ok());
+        let again = AppStorage::at_path(&path);
+        assert_eq!(again.get("ui.version").as_deref(), Some("2"));
+        assert_eq!(again.get("window.mystery").as_deref(), Some("x"));
+        assert_eq!(again.get(KEY_FONT_SCALE).as_deref(), Some("115%"));
+        assert_eq!(WindowPrefs::load(&again), prefs);
+        fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn duplicate_keys_keep_the_last_value() {
+        let dir = scratch("duplicates");
+        assert!(fs::create_dir_all(&dir).is_ok());
+        let path = dir.join(FILE_NAME);
+        let text = "window.accent=teal\nwindow.accent=emerald\nwindow.last_tab=1\nwindow.last_tab=4\n";
+        assert!(fs::write(&path, text).is_ok());
+        let prefs = WindowPrefs::load(&AppStorage::at_path(&path));
+        assert_eq!(prefs.accent, "emerald");
+        assert_eq!(prefs.last_tab, 4);
+        fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn names_round_trip_for_every_scheme() {
+        let mut prefs = WindowPrefs::default();
+        assert!(!prefs.has_known_accent(), "the framework default is not a Win7 scheme");
+        prefs.set_accent_scheme(Win7Accent::Teal);
+        assert!(prefs.has_known_accent());
+        for accent in Win7Accent::ALL {
+            assert_eq!(accent_from_name(accent_name(accent)), Some(accent));
+            assert_eq!(accent_from_name(&format!("  {}  ", accent_name(accent).to_uppercase())), Some(accent));
+        }
+        for density in [Density::Compact, Density::Standard, Density::Comfortable] {
+            assert_eq!(density_from_name(density_name(density)), Some(density));
+        }
+        for scale in [FontScale::Small, FontScale::Normal, FontScale::Large] {
+            assert_eq!(font_scale_from_name(font_scale_name(scale)), Some(scale));
+        }
+        for theme in Theme::ALL {
+            assert_eq!(Theme::from_name(theme.name()), Some(theme));
+            assert_eq!(Theme::from_index(theme.index()), theme);
+        }
+        assert_eq!(Theme::from_name("sistema"), Some(Theme::System));
+        assert_eq!(Theme::from_name("otro"), None);
+        assert_eq!(accent_from_name("otro"), None);
+        assert_eq!(density_from_name("otra"), None);
+        assert_eq!(font_scale_from_name("otra"), None);
+        assert_eq!(Theme::from_index(99), Theme::Light);
+        assert_eq!(Theme::from_dark(true), Theme::Dark);
+        assert!(Theme::System.resolve(true));
+        assert!(!Theme::System.resolve(false));
     }
 }

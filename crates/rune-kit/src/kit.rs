@@ -147,36 +147,86 @@ pub struct Glyphs {
     pub dash: &'static Icon,
 }
 
-/// The type scale. Sizes, weights, line heights and tracking in points.
-#[derive(Clone, Copy, Debug, Hash)]
+/// The type scale: the twelve semantic tokens a screen needs (see [`Type::scale`]) and the
+/// thirteen flat tokens the components were written against, generated from them.
+///
+/// Sizes, line heights and tracking are in points, and **line heights are whole points**: at
+/// 96 DPI a point is a pixel, and a 19.5-point line (the older `text_small`) drops the baseline
+/// half a row, so every row of a column lands on a different subpixel phase. Sizes are whole
+/// points too. Monospaced text is always the mono family, whatever its size.
+///
+/// # The scale
+///
+/// `TextScale` (in `typography`) generates twelve tokens from one ratio, a minor third
+/// (1.2), anchored at the body size: `body × 1.2^n`, rounded, with the tracking the size asks
+/// for (negative above 20 points, zero at body sizes, slightly open on captions and more on
+/// overlines). At the built-in 14-point body:
+///
+/// | token | size | line | weight | tracking | use |
+/// | --- | --- | --- | --- | --- | --- |
+/// | `display` | 29 | 33 | 600 | -0.58 | The one number or word a screen is about. |
+/// | `title` | 24 | 28 | 600 | -0.48 | A dialog or page title. |
+/// | `heading` | 20 | 24 | 600 | -0.40 | A section inside a page. |
+/// | `subheading` | 17 | 22 | 600 | 0.00 | A card or panel title, a group header. |
+/// | `body` | 14 | 21 | 400 | 0.00 | Running text: paragraphs, list rows, field text. |
+/// | `body_strong` | 14 | 21 | 600 | 0.00 | An emphasised run, a button label. |
+/// | `label` | 12 | 17 | 400 | 0.00 | The name of a field or of a row. |
+/// | `label_strong` | 12 | 17 | 600 | 0.00 | A label that must win against body text. |
+/// | `mono` | 12 | 18 | 400 | 0.00 | Code, paths, ids. |
+/// | `caption` | 11 | 16 | 400 | 0.22 | Help text under a field, a file's size. |
+/// | `overline` | 11 | 16 | 600 | 0.77 | A kicker above a title, set in caps. |
+/// | `mono_small` | 11 | 16 | 400 | 0.00 | Inline code inside a caption or a cell. |
+///
+/// A larger or smaller body moves every row together: the 12-point body of a dense tool gives
+/// 25 / 21 / 17 / 14 and a 16-point one 33 / 28 / 23 / 19, from `display` down to `subheading`.
+///
+/// # The older tokens
+///
+/// The fields below keep the names and roles the components already use, and
+/// [`Type::from_scale`] generates them from the semantic tokens so the two can never drift:
+/// `ui` and `body` are the semantic `body`, their `_medium` cuts are `body_strong`, `small`
+/// is `caption`, `text_small` and `text_xsmall` are both `label` (they measured almost the
+/// same thing), and `mono` is `mono`. New code reads [`Type::scale`], where each case has one
+/// answer.
+#[derive(Clone, Copy, Debug, Hash, PartialEq)]
 pub struct Type {
-    /// Controls and body copy: 13 / 20.
+    /// Controls and body copy: the semantic `body` (`body_strong` when medium).
     pub ui: TextStyle,
-    /// `ui` at the medium weight (buttons, titles).
+    /// [`Self::ui`] at 600 (buttons, titles): the semantic `body_strong`.
     pub ui_medium: TextStyle,
-    /// 13 on a 16 line (inputs, menu items).
+    /// [`Self::ui`] on a compact line (inputs, menu items), at the body size.
     pub ui_compact: TextStyle,
-    /// Captions and small labels: 11.
+    /// Captions and small labels: the semantic `caption`.
     pub small: TextStyle,
+    /// [`Self::small`] at 600.
     pub small_medium: TextStyle,
-    /// The older text-14 body (cards).
+    /// The body (cards, paragraphs): the semantic `body`.
     pub body: TextStyle,
+    /// [`Self::body`] at 600: the semantic `body_strong`.
     pub body_medium: TextStyle,
-    /// The older text-13 small (accordion, checkbox, progress).
+    /// Small UI text (accordion, checkbox, progress): the semantic `label`.
     pub text_small: TextStyle,
+    /// [`Self::text_small`] at 600.
     pub text_small_medium: TextStyle,
-    /// The older text-12 (descriptions).
+    /// The older 12-point descriptions: the semantic `label` too, kept for the components
+    /// written against it.
     pub text_xsmall: TextStyle,
+    /// [`Self::text_xsmall`] at 600.
     pub text_xsmall_medium: TextStyle,
+    /// Code, paths and ids: the semantic `mono`, in the mono family.
     pub mono: TextStyle,
 }
 
 impl Type {
-    /// Secondary text under a control or row (a setting's explanation, a file's size): `small`
-    /// on a 16 line, so 11 / 16 in the built-in themes. A method rather than a field, so a
-    /// theme's own `Type` gets it from its `small`.
+    /// Secondary text under a control or row (a setting's explanation, a file's size): the
+    /// semantic `caption`, 11 / 16 at the built-in body. A method rather than a field, so a
+    /// theme's own `Type` gets it from its `small`, and generated types get it from
+    /// [`Self::scale`] (where `caption` already sits on a whole-point line).
+    ///
+    /// The line is at least 16 points: a theme whose `small` already sits on a taller line
+    /// keeps it, so a large-font kit never stacks a caption's rows on top of each other.
     pub fn caption(&self) -> TextStyle {
-        self.small.lh(16.0)
+        self.small.lh(self.small.line_px().max(16.0))
     }
 }
 

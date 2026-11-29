@@ -13,6 +13,7 @@ pub struct Animated<T: Animatable> {
     layers: [Layer; MAX_LANES],
     curve: Curve,
     eps: Eps,
+    reduced: bool,
     _t: core::marker::PhantomData<T>,
 }
 
@@ -24,6 +25,7 @@ impl<T: Animatable> Animated<T> {
             layers: [Layer::REST; MAX_LANES],
             curve: Curve::Instant,
             eps: PropClass::Other.eps(2.0),
+            reduced: false,
             _t: core::marker::PhantomData,
         }
     }
@@ -37,6 +39,34 @@ impl<T: Animatable> Animated<T> {
     /// Jumps to `value` (direct manipulation).
     pub fn set(&mut self, value: T) {
         self.target = lanes(&value);
+        self.layers = [Layer::REST; MAX_LANES];
+        self.curve = Curve::Instant;
+    }
+
+    /// Reduce Motion for this value: new targets land in the same frame and anything running
+    /// drops onto its target. A bare [`Animated`] has no property class, so it takes the
+    /// strictest form (no transition at all); a [`crate::Scene`]/[`crate::AnimationStore`]
+    /// applies the per-class rule instead.
+    pub fn set_reduced_motion(&mut self, on: bool) {
+        self.reduced = on;
+        if on {
+            self.land();
+        }
+    }
+
+    /// Builder form of [`set_reduced_motion`](Self::set_reduced_motion).
+    pub fn reduced_motion(mut self, on: bool) -> Self {
+        self.set_reduced_motion(on);
+        self
+    }
+
+    /// Is Reduce Motion on for this value?
+    pub fn is_reduced_motion(&self) -> bool {
+        self.reduced
+    }
+
+    /// Drops whatever is running and shows the target now, with zero velocity.
+    pub fn land(&mut self) {
         self.layers = [Layer::REST; MAX_LANES];
         self.curve = Curve::Instant;
     }
@@ -55,10 +85,11 @@ impl<T: Animatable> Animated<T> {
         if velocity.is_none() && tg[..T::LANES] == self.target[..T::LANES] {
             return;
         }
-        self.curve = anim.curve;
+        let curve = if self.reduced { Curve::Instant } else { anim.curve };
+        self.curve = curve;
         for (i, &t) in tg.iter().enumerate().take(T::LANES) {
             let (o, v) = self.layers[i].sample(now);
-            self.restart_lane(i, self.target[i] + o, velocity.unwrap_or(v), t, anim.curve, now);
+            self.restart_lane(i, self.target[i] + o, velocity.unwrap_or(v), t, curve, now);
         }
     }
 
@@ -92,7 +123,7 @@ impl<T: Animatable> Animated<T> {
     pub fn release(&mut self, velocity: T, target: T, curve: impl Into<Curve>, now: f64) {
         let v = lanes(&velocity);
         let tg = lanes(&target);
-        let curve = curve.into();
+        let curve = if self.reduced { Curve::Instant } else { curve.into() };
         self.curve = curve;
         for i in 0..T::LANES {
             let x = self.target[i] + self.layers[i].sample(now).0;

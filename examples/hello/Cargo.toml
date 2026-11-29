@@ -1,0 +1,14 @@
+[package]
+name = "hello"
+version = "0.0.1"
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+rune = { path = "../../crates/rune" }
+
+[build-dependencies]
+rune-win7-build = { path = "../../crates/rune-win7-build" }
+
+[lints]
+workspace = true

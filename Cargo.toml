@@ -1,0 +1,81 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/procwatch",
+    "crates/rune",
+    "crates/rune-soft",
+    "crates/rune-win7-build",
+    "crates/win7-audit",
+    "crates/win7-guest-mcp",
+    "crates/rune-ref",
+    "crates/rune-motion",
+    "crates/rune-staging",
+    "crates/rune-kit",
+    "crates/rune-mermaid",
+    "crates/rune-taffy",
+    "themes/opencode",
+    "examples/hello",
+    "examples/todo",
+    "examples/kit-gallery",
+    "examples/win7-pos",
+    "examples/win7-verify",
+]
+
+[workspace.package]
+edition = "2024"
+license = "MIT"
+
+[profile.dev]
+debug = 0
+
+[profile.dev.package."*"]
+debug = false
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = "symbols"
+panic = "abort"
+
+[profile.win7-fast]
+inherits = "release"
+opt-level = 3
+lto = "thin"
+codegen-units = 16
+strip = false
+panic = "unwind"
+
+[profile.win7-size]
+inherits = "release"
+opt-level = "z"
+lto = "fat"
+codegen-units = 1
+strip = "symbols"
+panic = "abort"
+
+[profile.perf]
+inherits = "release"
+opt-level = 3
+codegen-units = 16
+lto = false
+debug = false
+incremental = false
+panic = "unwind"
+
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+unused_must_use = "deny"
+unsafe_code = "allow"
+
+[workspace.lints.clippy]
+await_holding_lock = "deny"
+await_holding_refcell_ref = "deny"
+dbg_macro = "deny"
+disallowed_types = "deny"
+expect_used = "warn"
+todo = "warn"
+unwrap_used = "warn"
+undocumented_unsafe_blocks = "warn"
+let_underscore_must_use = "warn"
+disallowed_methods = "warn"

@@ -1,0 +1,11 @@
+[package]
+name = "rune-win7-build"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+description = "One-line build.rs helper for Rune Windows 7 apps: YY-Thunks (x64/x86), Subsystem 6.01, and pure-Rust Win7 ComCtl32 v6 manifest embedding."
+
+[dependencies]
+
+[lints]
+workspace = true

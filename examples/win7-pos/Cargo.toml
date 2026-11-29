@@ -1,0 +1,18 @@
+[package]
+name = "win7-pos"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish = false
+
+# `rune-kit` aporta `Kit::win7` y `WindowTitlebar`: componentes semánticos sin
+# wgpu, DX12 ni Vulkan. El rasterizador sigue siendo solo software + GDI.
+[dependencies]
+rune = { path = "../../crates/rune", default-features = false, features = ["win7-lean", "embedded-fonts"] }
+rune-kit = { path = "../../crates/rune-kit" }
+
+[build-dependencies]
+rune-win7-build = { path = "../../crates/rune-win7-build" }
+
+[lints]
+workspace = true

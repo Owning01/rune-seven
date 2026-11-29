@@ -1,0 +1,55 @@
+[package]
+name = "mi-app-win7"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+build = "build.rs"
+
+# Hace que esta carpeta sea su propia raíz de workspace. Así `cargo build` funciona
+# tanto aquí como después de copiar la plantilla a `apps/mi-app-win7`.
+[workspace]
+
+# Features de la app. `default` trae las fuentes embebidas (Inter + IBM Plex Mono);
+# `cargo build --no-default-features` (o `-Lean` en los scripts) usa Segoe UI/Tahoma
+# del sistema y recorta más de 1 MB del .exe.
+[features]
+default = ["embedded-fonts"]
+embedded-fonts = ["rune/embedded-fonts"]
+# Opt-in: `cargo build --features svg` carga SVG/SVGZ (agrega resvg al binario).
+svg = ["rune/svg"]
+
+[dependencies]
+# Sin DX12, sin Vulkan: rasterizador CPU + presentador GDI de `rune-soft`.
+# `win7-lean` fija el backend software; las fuentes se eligen con la feature de arriba.
+rune = { path = "../../crates/rune", default-features = false, features = ["win7-lean"] }
+# Componentes (`Kit::win7`, `WindowTitlebar`, `StatCard`, `StatusBar`, `Switch`, ...).
+rune-kit = { path = "../../crates/rune-kit" }
+
+[build-dependencies]
+# Enlaza YY-Thunks, fija subsistema 6.01 y empotra manifiesto ComCtl32 v6,
+# icono 48/32/16 y VS_VERSION_INFO.
+rune-win7-build = { path = "../../crates/rune-win7-build" }
+
+# Perfil iterativo: compila en segundos reutilizando `target` del repo.
+# Es el default de `scripts/dev-win7.ps1`.
+[profile.win7-fast]
+inherits = "dev"
+opt-level = 1
+debug = false
+incremental = true
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = "symbols"
+panic = "abort"
+
+# Perfil para equipos con 2 GB de RAM o discos lentos: prioriza tamaño.
+[profile.win7-size]
+inherits = "release"
+opt-level = "z"
+lto = "fat"
+codegen-units = 1
+strip = "symbols"
+panic = "abort"

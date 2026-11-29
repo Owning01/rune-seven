@@ -1,0 +1,20 @@
+# CRT estático: el .exe no pide vcruntime140.dll en Windows 7.
+# target-dir compartido: la primera app compila Rune; las siguientes reutilizan
+# todo el cache (~7.5 min -> segundos). La ruta es relativa a esta carpeta:
+# templates/win7-app/../../target = <raiz-del-repo>/target (y también apps/<nombre>).
+[build]
+target-dir = "../../target"
+
+[target.x86_64-pc-windows-msvc]
+rustflags = [
+    "-C", "target-feature=+crt-static",
+    "-C", "link-arg=/OPT:REF",
+    "-C", "link-arg=/OPT:ICF",
+]
+
+[target.i686-pc-windows-msvc]
+rustflags = [
+    "-C", "target-feature=+crt-static",
+    "-C", "link-arg=/OPT:REF",
+    "-C", "link-arg=/OPT:ICF",
+]

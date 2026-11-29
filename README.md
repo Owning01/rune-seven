@@ -1,0 +1,147 @@
+# runew7
+
+Rune para **Windows 7 SP1** y equipos viejos. Sin DX12, sin Vulkan, sin Redistributable de VC++. Copiás la plantilla, previsualizás en segundos, auditás y empaquetás.
+
+## Inicio rápido
+
+```powershell
+.\scripts\new-win7-app.ps1 -Name mi-app-win7
+.\scripts\dev-win7.ps1 -Package mi-app-win7 -Snap snap\mi-app-win7.png
+.\scripts\ship-win7.ps1 -Package mi-app-win7 -Zip
+```
+
+`new-win7-app.ps1` copia `templates/win7-app` a `apps\mi-app-win7` y deja los comandos listos. `dev-win7.ps1 -Snap <ruta.png>` renderiza un PNG 1x sin ventana ni GPU. `ship-win7.ps1` compila, exige `win7-audit --require-manifest` con exit code 0 y deja en `dist\mi-app-win7-win7\` el exe, `audit-report.json` y `size-report.txt`; con `-Zip` los empaqueta en `mi-app-win7-win7-x64.zip`.
+
+Los tres scripts fijan `CARGO_TARGET_DIR=G:\Proyectos\_herramientas\runew7\target`. La primera app compila Rune; las siguientes reutilizan el caché: de ~7,5 min a segundos.
+
+## Presets
+
+`-Preset` elige el `main.rs` inicial. Los cuatro compilan y pasan `cargo test` tal como se generan.
+
+| Preset | Contenido | Tests |
+| :--- | :--- | :--- |
+| `starter` (default) | Barra Win7, dos `StatCard`, contador, filtro, lista con `Checkbox`, tema y `StatusBar`, con atajos de teclado. | 4 |
+| `dashboard` | `WindowTitlebar`, 3 `StatCard`, `Table` ordenable, filtro `SegmentedControl` y `StatusBar`. | 2 |
+| `crud` | `TextInput` de búsqueda, alta, baja y completado sobre una lista, con `StatusBar`. | 2 |
+| `settings` | Panel de configuración: sidebar de categorías, `Switch`, `RadioGroup`, tema claro/oscuro y `StatusBar`. | 4 |
+
+```powershell
+.\scripts\new-win7-app.ps1 -Name panel -Preset dashboard
+.\scripts\new-win7-app.ps1 -Name ajustes -Preset settings -Accent teal
+.\scripts\new-win7-app.ps1 -Name gestion -Preset crud -Lean -Dest $env:TEMP\gestion-win7
+```
+
+- `-Lean` deja `default = []` en `Cargo.toml`: usa Segoe UI/Tahoma del sistema y el exe pesa más de 1 MB menos.
+- `-Accent cobalt|emerald|amber|crimson|slate|violet|teal` cambia el acento del kit (`ACCENT_HUE`/`ACCENT_CHROMA`) y el RGB del icono incrustado.
+
+## Qué resuelve
+
+| Bloqueo de Rune stock | Solución en `runew7` |
+| :--- | :--- |
+| DX12 / Vulkan obligatorios | `rune-soft`: rasterizador CPU + presentador GDI `CreateDIBSection`/`BitBlt` |
+| Símbolos posteriores a Win7 (`WaitOnAddress`, `ProcessPrng`, …) | YY-Thunks v1.2.3 (x64 y x86) enlazados por `rune-win7-build` |
+| `vcruntime140.dll` | `+crt-static` en `.cargo/config.toml` |
+| `SetWindowSubclass` sin ComCtl32 v6 | Manifiesto `RT_MANIFEST` generado en Rust puro |
+| Icono de app ausente | Icono Rune 48/32/16 en `RT_ICON` + `RT_GROUP_ICON`, automático |
+| Sin versión en Propiedades | `RT_VERSION` con `VS_VERSION_INFO` desde `[package] version` |
+| Consumo en reposo | `STEADY` desactivado en backend software; perfiles `Full/Balanced/Retro` |
+
+## Interfaz de la plantilla
+
+Ventana **borderless** con barra propia, estado plano y una vista declarativa:
+
+```rust
+let k = kit(s.dark);                       // Kit::win7 + acento calibrado a WCAG AA
+let bar = WindowTitlebar::new("Mi App Win7")
+    .subtitle("Win7 SP1 · CPU + GDI")
+    .badge("v0.1")
+    .trailing(speed)                       // SegmentedControl Full | Balanceado | Retro
+    .build_for::<State>(&k);
+
+let cash = StatCard::new("Tareas hechas", "1 de 4")
+    .subtitle("filtro: Todas")
+    .build(&k)
+    .key("stat-done");
+
+App::new(AppSpec {
+    on_key: Some(on_key),                  // + − 1..3 Ctrl+D
+    ..AppSpec::new("Mi App Win7", (720.0, 520.0), State::default, view)
+})
+.window_options(WindowOptions { borderless: true, ..Default::default() })
+.perf_profile(PerfProfile::Balanced)
+.run();
+```
+
+`WindowTitlebar` da arrastre, doble clic para maximizar y botones de minimizar / maximizar / cerrar. Los controles de `.trailing(...)` conservan sus pulsaciones dentro de la región de arrastre. `Kit::win7(dark)` calibró el acento cobalto, los bordes y la escala 13 pt para 96 DPI sobre `rune-soft`; `kit()` en la plantilla resuelve la luminosidad del acento con la misma regla (5.2:1 claro, 4.6:1 oscuro), así que `-Accent` nunca rompe el contraste.
+
+Cada elemento accesible lleva `.key("...")`: los tests lo usan con `Runtime::presented` y `--crop`/`--tree` desde la línea de comandos.
+
+## Iconos y metadata del exe
+
+`build.rs` llama a `Win7Build::new().app_name(...).product_name(...).version_str(...).icon_accent(...).apply()`. El helper genera el icono Rune (48x48, 32x32 y 16x16) en Rust puro y lo empotra como `RT_ICON` + `RT_GROUP_ICON`; además escribe `RT_VERSION` con ProductName, FileDescription, CompanyName, FileVersion y LegalCopyright. No hacen falta `rc.exe`, `cvtres.exe` ni un `.ico` en el repo.
+
+Icono propio: dejá `assets/app.ico` en la app (el `build.rs` lo detecta solo) o llamá a `.icon_ico("assets/app.ico")`. En runtime, `rune::set_app_icon(bytes)` cambia el icono de la ventana.
+
+## Arquitectura
+
+| Crate / directorio | Propósito |
+| :--- | :--- |
+| `crates/rune` | Rune con `win7-lean`, `software-backend`, `PerfProfile`, `--snap` headless y guardas Win7. |
+| `crates/rune-soft` | Rasterizador CPU (BGRA32, LUTs sRGB, `stem_contrast`, fast-paths, rim de Retro) y superficie GDI. |
+| `crates/rune-kit` | `Kit::win7`, `WindowTitlebar`, `StatCard`, `StatusBar` y componentes accesibles. |
+| `crates/rune-win7-build` | `build.rs`: YY-Thunks, subsistema `6.01`, manifiesto ComCtl32 v6, icono y `VS_VERSION_INFO`. |
+| `crates/win7-audit` | CLI que audita PE32/PE32+: imports, subsistema, manifiesto, icono y versión. |
+| `scripts/` | `new-win7-app.ps1` (`-Preset`, `-Lean`, `-Accent`), `dev-win7.ps1` (`-Snap`, `-Tree`, `-Audit`, `-Watch`, `-Vm`), `ship-win7.ps1` (`-Zip`, `-Lean`), `win7_mcp.py`. |
+| `templates/win7-app/presets/` | Fuentes `main.rs` de `dashboard`, `crud` y `settings`. |
+| `templates/win7-app` | Plantilla lista para copiar (preset `starter`). |
+
+## Compilación y auditoría manuales
+
+```powershell
+rustup target add x86_64-pc-windows-msvc i686-pc-windows-msvc
+cd apps\mi-app-win7
+cargo build --release --target x86_64-pc-windows-msvc
+cd ../..
+cargo run -p win7-audit -- target/x86_64-pc-windows-msvc/release/mi-app-win7.exe --require-manifest
+```
+
+Perfiles: `win7-fast` (iteración, compila rápido), `release` (`opt-level = 3`, LTO thin), `win7-size` (`opt-level = z`, LTO fat). El linker debe ser **`link.exe` de MSVC**: YY-Thunks se entrega como objeto COFF y `rust-lld` no lo enlaza. No cambies el linker a `rust-lld`.
+
+Features de la app: `default = ["embedded-fonts"]`, más `svg` opt-in. La dependencia ya pide `rune` con `default-features = false` y `win7-lean`, así que:
+
+- `cargo build --no-default-features` (o `-Lean`) → fuentes del sistema, binario más chico.
+- `cargo build --features svg` → suma `resvg` para cargar SVG.
+
+## Flujo con agentes
+
+```powershell
+.\scripts\dev-win7.ps1 -Package mi-app-win7 -Snap snap\antes.png    # PNG 1x en la ruta pedida
+.\scripts\dev-win7.ps1 -Package mi-app-win7 -Tree                   # PNG + <snap>.tree.json
+.\scripts\dev-win7.ps1 -Package mi-app-win7 -Audit                  # build + win7-audit
+.\scripts\dev-win7.ps1 -Package mi-app-win7 -Snap snap\rango.png -Scene Semana
+.\scripts\dev-win7.ps1 -Package mi-app-win7 -Vm                     # build + auditoría + VM + captura
+.\scripts\dev-win7.ps1 -Package mi-app-win7 -Vm -Watch -DebounceMs 600
+.\scripts\dev-win7.ps1 -Package mi-app-win7 -Snap snap\lean.png -Lean
+```
+
+`-Snap` es una ruta (relativa al directorio actual o absoluta) y crea la carpeta si falta; sin `-Snap` ni `-Vm` el script hace el snapshot por defecto en `<app>\snap\<nombre>.png`. `-Tree` agrega `--tree` al mismo render y escribe el árbol con rects. `-Audit` compila y ejecuta `win7-audit --require-manifest` sin copiar nada a la VM. `-Watch` espera `-DebounceMs` (400 por defecto) de calma en `src\` antes de repetir, e imprime la duración de cada compilación y snapshot en ms.
+
+`-Vm` audita, copia el exe a `vm-share\`, usa `scripts/win7_mcp.py` contra `win7-guest-mcp` en `CajaRapida-Win7` (127.0.0.1:18765), lanza la app y guarda `snap\<nombre>-vm.png`.
+
+El mismo exe acepta `--snap out.png`, `--tree out.json`, `--script FILE.json`, `--trace out.jsonl` y `--crop KEY` sin abrir ventana ni usar GPU.
+
+## Variables
+
+```powershell
+$env:RUNE_WIN7_PROFILE = "retro"   # retro | balanced | full
+$env:RUNE_GPU_BACKEND = "software" # con win7-lean es el default
+```
+
+## Documentación
+
+- [Guía completa de Windows 7](docs/WIN7-GUIDE.md) — features, perfiles, DPI, presets, scripts, auditoría, checklist de SP1 y solución de problemas.
+- [Plan maestro](PLAN.md) — diagnóstico técnico, arquitectura y fases.
+
+## Licencia
+
+MIT. Ver [LICENSE](LICENSE).

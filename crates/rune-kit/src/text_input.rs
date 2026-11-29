@@ -1,0 +1,945 @@
+//! TextInput and Textarea (`@opencode/ui` forms/text-input, forms/textarea), and the older
+//! TextField (`components/text-field`).
+
+use rune::{Color, El, Icon, RichStyle, Span, TextEdit, TextStyle, Tx, col, el, icon, row, text, text_input};
+
+use crate::{Acts, Kit, State, over, shadows};
+
+fn kit_rich_style(k: &Kit) -> RichStyle {
+    RichStyle {
+        link: k.c.text_accent,
+        code_fg: None,
+        code_bg: k.c.layer_03,
+        code_block_bg: k.c.layer_02,
+        quote_bar: k.c.border_strong,
+        marker: Some(k.c.text_muted),
+    }
+}
+
+/// The red a field draws when it is invalid: the most saturated of the theme's danger inks.
+///
+/// A kit that reserves `danger.fg` for ink on a solid red (Windows 7 paints it white) would
+/// otherwise outline an invalid field in white, invisible on a light card; and a kit that tints
+/// its danger ink for text would lose the red on the border. Taking the most colourful of the
+/// three tokens gives a red edge, red error text and a red caret in both themes.
+pub(crate) fn danger_ink(k: &Kit) -> Color {
+    let c = &k.c;
+    // Squared Oklab chroma: 0 for white, black and greys, high for a status hue.
+    let chroma = |x: Color| {
+        let [_, a, b, _] = x.to_oklab();
+        a.mul_add(a, b * b)
+    };
+    let mut best = c.danger.border;
+    for cand in [c.danger.icon, c.danger.fg] {
+        if chroma(cand) > chroma(best) {
+            best = cand;
+        }
+    }
+    best
+}
+
+/// Shared shell painting: sheen over the base, button elevation, hover overlay, focus/invalid
+/// outline, disabled dimming.
+fn shell(k: &Kit, e: El, sheen: [f32; 2], state: State, invalid: bool, focused: bool) -> El {
+    let c = &k.c;
+    let hover = state == State::Hover && !invalid && !focused;
+    let danger = danger_ink(k);
+    // An invalid field keeps its card, steps 10% into the danger hue and takes a one point red
+    // edge: the shape of the error reads at 96 DPI, where an alpha ring or a glow would not.
+    let fill = if invalid {
+        over(k.alpha(danger, 0.10), c.bg_base)
+    } else if hover {
+        over(c.hover, c.bg_base)
+    } else {
+        c.bg_base
+    };
+    let mut e = e
+        .radius(k.radius.md)
+        .fill(fill)
+        .gradient(k.light(sheen[0]), k.light(sheen[1]))
+        .token_motion(k.motion.control);
+    if state == State::Disabled {
+        return shadows(k, e, &k.elevation.button_neutral).dim(0.5);
+    }
+    if invalid {
+        e = e.outline(1.0, 0.0, danger);
+    } else if focused || state == State::Focus {
+        e = e.outline(1.0, 0.0, c.border_focus);
+    } else {
+        e = shadows(k, e, &k.elevation.button_neutral);
+        if state == State::Rest {
+            e = e.hover(c.hover);
+        }
+    }
+    e
+}
+
+/// The rich-text builders every field forwards to its inner text element.
+macro_rules! rich_forwarders {
+    () => {
+        pub fn spans(mut self, spans: impl Into<Vec<Span>>) -> Self {
+            let spans = spans.into();
+            self.edits.visual(move |e| e.spans(spans));
+            self
+        }
+        pub fn decorations(self, spans: impl Into<Vec<Span>>) -> Self {
+            self.spans(spans)
+        }
+        pub fn rich_style(mut self, style: RichStyle) -> Self {
+            self.edits.visual(move |e| e.rich_style(style));
+            self
+        }
+        /// See [`El::pill_icon`](rune::El::pill_icon).
+        pub fn pill_icon(mut self, icon: impl Fn(&str) -> Option<&'static Icon> + 'static) -> Self {
+            self.edits.visual(move |e| e.pill_icon(icon));
+            self
+        }
+        /// See [`El::pill_style`](rune::El::pill_style).
+        pub fn pill_style(mut self, style: impl Fn(&str) -> rune::PillStyle + 'static) -> Self {
+            self.edits.visual(move |e| e.pill_style(style));
+            self
+        }
+        /// See [`El::pill_colors`](rune::El::pill_colors).
+        pub fn pill_colors(mut self, bg: Color, fg: Option<Color>) -> Self {
+            self.edits.visual(move |e| e.pill_colors(bg, fg));
+            self
+        }
+    };
+}
+
+/// Edit bindings collected for the inner text field.
+#[derive(Default)]
+struct EditActs {
+    handlers: Vec<Box<dyn FnOnce(El) -> El>>,
+    visual: Vec<Box<dyn FnOnce(El) -> El>>,
+}
+
+impl EditActs {
+    fn edit<S: 'static>(&mut self, f: impl for<'a> Fn(&'a mut S) -> &'a mut TextEdit + 'static) {
+        self.handlers.push(Box::new(move |e: El| e.on_edit(f)));
+    }
+    fn submit<S: 'static>(&mut self, f: impl Fn(&mut S, &mut Tx) + 'static) {
+        self.handlers.push(Box::new(move |e: El| e.on_submit(f)));
+    }
+    fn key<S: 'static>(&mut self, f: impl Fn(&mut S, &rune::KeyEvent, &mut Tx) -> bool + 'static) {
+        self.handlers.push(Box::new(move |e: El| e.on_input_key(f)));
+    }
+    fn change<S: 'static>(&mut self, f: impl Fn(&mut S, &mut Tx) + 'static) {
+        self.handlers.push(Box::new(move |e: El| e.on_input_change(f)));
+    }
+    fn visual(&mut self, f: impl FnOnce(El) -> El + 'static) {
+        self.visual.push(Box::new(f));
+    }
+    fn apply(self, mut e: El, disabled: bool) -> El {
+        for f in self.visual {
+            e = f(e);
+        }
+        if !disabled {
+            for f in self.handlers {
+                e = f(e);
+            }
+        }
+        e
+    }
+}
+
+/// What assistive technology reads for a field's editor: its name (the label, else the
+/// placeholder), a description, and whether it can be used.
+fn name_field(e: El, label: Option<&str>, placeholder: &str, description: Option<&str>, disabled: bool) -> El {
+    let e = match label.filter(|l| !l.is_empty()).or(Some(placeholder).filter(|p| !p.is_empty())) {
+        Some(name) => e.label(name),
+        None => e,
+    };
+    e.description(description.unwrap_or_default()).disabled(disabled)
+}
+
+/// A single-line field: `TextInput::new(&s.name).placeholder("Name").on_edit(|s: &mut S| &mut s.name)`.
+pub struct TextInput {
+    edit: TextEdit,
+    label: Option<String>,
+    placeholder: String,
+    large: bool,
+    style: Option<TextStyle>,
+    height: Option<f32>,
+    width: Option<f32>,
+    leading: Option<&'static Icon>,
+    leading_size: f32,
+    plain: bool,
+    prefix: Option<El>,
+    trailing: Option<El>,
+    suffix: Option<El>,
+    copy: bool,
+    clear: bool,
+    invalid: bool,
+    active: Option<String>,
+    state: State,
+    edits: EditActs,
+    copy_acts: Acts,
+}
+
+impl TextInput {
+    pub fn secure(mut self) -> Self {
+        self.edit.set_secure(true);
+        self
+    }
+    pub fn revealed(mut self, revealed: bool) -> Self {
+        self.edit.set_revealed(revealed);
+        self.edits.visual(move |e| e.revealed(revealed));
+        self
+    }
+    pub fn animate_edit_layout(mut self) -> Self {
+        self.edits.handlers.push(Box::new(El::animate_edit_layout));
+        self
+    }
+    pub fn on_change<S: 'static>(mut self, f: impl Fn(&mut S, &mut Tx) + 'static) -> Self {
+        self.edits.change(f);
+        self
+    }
+    pub fn on_key<S: 'static>(mut self, f: impl Fn(&mut S, &rune::KeyEvent, &mut Tx) -> bool + 'static) -> Self {
+        self.edits.key(f);
+        self
+    }
+    pub fn new(edit: &TextEdit) -> TextInput {
+        TextInput {
+            edit: edit.clone(),
+            label: None,
+            placeholder: String::new(),
+            large: false,
+            style: None,
+            height: None,
+            width: Some(280.0),
+            leading: None,
+            leading_size: 16.0,
+            plain: false,
+            prefix: None,
+            trailing: None,
+            suffix: None,
+            copy: false,
+            clear: false,
+            invalid: false,
+            active: None,
+            state: State::Rest,
+            edits: EditActs::default(),
+            copy_acts: Acts::default(),
+        }
+    }
+    pub fn placeholder(mut self, p: impl Into<String>) -> Self {
+        self.placeholder = p.into();
+        self
+    }
+    /// The accessible name ("Search", "Email"), when no visible label names the field. Without
+    /// it the placeholder names it.
+    pub fn label(mut self, l: impl Into<String>) -> Self {
+        self.label = Some(l.into());
+        self
+    }
+    /// `appearance="large"`: 32 points tall.
+    pub fn large(mut self) -> Self {
+        self.large = true;
+        self
+    }
+    /// The text's type, in place of `ui_compact` (13 / 16): typed text, placeholder, caret and
+    /// selection all follow it. Unless [`Self::height`] sets one, the box grows to fit, to the
+    /// style's line height plus 12 points if that's taller than 28 (32 with [`Self::large`]),
+    /// e.g. `.text_style(TextStyle::new(17.0, 400.0).lh(24.0)).height(56.0)` for a launcher field.
+    pub fn text_style(mut self, style: TextStyle) -> Self {
+        self.style = Some(style);
+        self
+    }
+    /// The box's height in points, in place of 28 (32 with [`Self::large`]) or the fit to
+    /// [`Self::text_style`]. Clamped to at least the text style's line height.
+    pub fn height(mut self, points: f32) -> Self {
+        self.height = Some(points.max(1.0));
+        self
+    }
+    /// Width in points (default 280); `None` fills the parent.
+    pub fn width(mut self, w: Option<f32>) -> Self {
+        self.width = w;
+        self
+    }
+    pub fn leading_icon(mut self, i: &'static Icon) -> Self {
+        self.leading = Some(i);
+        self
+    }
+    /// The leading icon's side in points (default 16). The icon stays vertically centred in the
+    /// box and the text's start moves with it.
+    pub fn leading_icon_size(mut self, points: f32) -> Self {
+        self.leading_size = points.max(1.0);
+        self
+    }
+    /// A borderless field for sitting inside something else, such as a header: no fill, sheen,
+    /// shadow, border, hover tint or focus outline, so the surrounding view is the context.
+    /// Focus shows only as the caret and selection, and an invalid field only as red text.
+    /// Everything else works as in the boxed field, including press-anywhere focus, the
+    /// leading icon, trailing slot, copy and clear buttons, and the same inner padding (8 points
+    /// before the leading icon or 2 before the text, 8 after the trailing end; the clear button
+    /// reaches the right edge). Width and height still apply; use `.width(None)` to fill the
+    /// parent. A disabled plain field is dimmed.
+    pub fn plain(mut self) -> Self {
+        self.plain = true;
+        self
+    }
+    /// Trailing accessory element (e.g. a badge, hint, or reveal/copy buttons).
+    pub fn trailing(mut self, e: El) -> Self {
+        self.trailing = Some(e);
+        self
+    }
+    pub fn copy_button(mut self) -> Self {
+        self.copy = true;
+        self
+    }
+    /// A leading `×` button that clears the field. The press reaches [`Self::on_action`], so
+    /// the app sets its editor's text empty there; the button reaches the field's right edge.
+    pub fn clear_button(mut self) -> Self {
+        self.clear = true;
+        self
+    }
+    pub fn invalid(mut self, i: bool) -> Self {
+        self.invalid = i;
+        self
+    }
+    /// Marks the field invalid: a one point red edge, a 10% red tint under the card and, when
+    /// the kit sets `invalid_text` or the field is [`Self::plain`], red text, placeholder and
+    /// caret. The same state as [`Self::invalid`], named for validation call sites.
+    pub fn error(mut self, on: bool) -> Self {
+        self.invalid = on;
+        self
+    }
+    /// A leading accessory, before the leading icon and the text: a currency sign, a filter
+    /// glyph, a picker. `.prefix(text("$").font(k.ty.ui).color(k.c.text_muted))`.
+    pub fn prefix(mut self, e: El) -> Self {
+        self.prefix = Some(e);
+        self
+    }
+    /// A trailing accessory, after the text and before [`Self::trailing`] and the copy or
+    /// clear button: a unit, a count, a validity tick.
+    pub fn suffix(mut self, e: El) -> Self {
+        self.suffix = Some(e);
+        self
+    }
+    /// A magnifier in front of the text, for a filter or search field: shorthand for
+    /// `.leading_icon(k.glyph.search)`.
+    pub fn search_icon(mut self, k: &Kit) -> Self {
+        self.leading = Some(k.glyph.search);
+        self
+    }
+    /// The suggestion this field's arrow keys highlight, by its key (`aria-activedescendant`):
+    /// focus stays in the field and a screen reader reads the highlighted row.
+    pub fn active_descendant(mut self, key: Option<impl Into<String>>) -> Self {
+        self.active = key.map(Into::into);
+        self
+    }
+    pub fn state(mut self, s: State) -> Self {
+        self.state = s;
+        self
+    }
+    pub fn disabled(mut self, d: bool) -> Self {
+        if d {
+            self.state = State::Disabled;
+        }
+        self
+    }
+    pub fn on_edit<S: 'static>(mut self, f: impl for<'a> Fn(&'a mut S) -> &'a mut TextEdit + 'static) -> Self {
+        self.edits.edit(f);
+        self
+    }
+    pub fn on_submit<S: 'static>(mut self, f: impl Fn(&mut S, &mut Tx) + 'static) -> Self {
+        self.edits.submit(f);
+        self
+    }
+    /// The trailing copy or clear button's press.
+    pub fn on_action<S: 'static>(mut self, f: impl Fn(&mut S, &mut Tx) + 'static) -> Self {
+        self.copy_acts.press_tx(f);
+        self
+    }
+    rich_forwarders!();
+
+    pub fn build(self, k: &Kit) -> El {
+        let c = &k.c;
+        let disabled = self.state == State::Disabled;
+        let red = self.invalid && !disabled && (k.invalid_text || self.plain);
+        let danger = danger_ink(k);
+        let ink = if red { danger } else { c.text_base };
+        let hint = if red { danger } else { c.text_faint };
+        let style = self.style.unwrap_or(k.ty.ui_compact);
+        let base: f32 = if self.large { 32.0 } else { 28.0 };
+        let height = self.height.map_or_else(|| base.max(style.line_px() + 12.0), |h| h.max(style.line_px()));
+        let field = text_input(&self.edit, style)
+            .single_line()
+            .key("input")
+            .grow(1.0)
+            .shrink()
+            .color(ink)
+            .rich_style(kit_rich_style(k))
+            .placeholder(self.placeholder.clone(), hint)
+            .caret(ink, k.selection());
+        let mut field =
+            name_field(field, self.label.as_deref(), &self.placeholder, None, disabled).invalid(self.invalid);
+        if let Some(key) = self.active.clone() {
+            field = field.active_descendant(key);
+        }
+        let field = self.edits.apply(field, disabled);
+        let mut value = row().key("value").grow(1.0).shrink().gap(6.0).center_y();
+        let mut lead = false;
+        if let Some(p) = self.prefix {
+            value = value.child(el().key("prefix").pl(8.0).center_y().child(p));
+            lead = true;
+        }
+        if let Some(i) = self.leading {
+            value = value.child(
+                el().key("leading")
+                    .pl(if lead { 0.0 } else { 8.0 })
+                    .center()
+                    .child(icon(i, self.leading_size).color(c.icon_muted))
+                    .a11y_hidden(),
+            );
+        } else if !lead {
+            value = value.child(el().w(2.0));
+        }
+        value = value.child(field);
+        // The editor inside carries the name; the box only routes presses to it.
+        let mut e = row().role("textbox").h(height).pr(8.0).gap(8.0).child(value);
+        e = match self.width {
+            Some(w) => e.w(w),
+            None => e.w_full(),
+        };
+        if let Some(s) = self.suffix {
+            e = e.child(row().key("suffix").self_center().center_y().child(s));
+        }
+        if let Some(t) = self.trailing {
+            e = e.child(row().key("trailing").self_center().center_y().child(t));
+        }
+        if (self.copy && !self.edit.is_secure()) || self.clear {
+            let (glyph, side, radius) =
+                if self.clear { (k.glyph.clear, 28.0, k.radius.md) } else { (k.glyph.copy, 20.0, k.radius.sm) };
+            let mut b = row()
+                .key("action")
+                .role("button")
+                .label(if self.clear { "Clear" } else { "Copy" })
+                .size(side, side)
+                .self_center()
+                .center()
+                .radius(radius)
+                .child(icon(glyph, 16.0).color(c.icon_muted))
+                .disabled(disabled);
+            if self.clear {
+                b = b.mr(-8.0);
+            }
+            if !disabled {
+                b = self.copy_acts.apply(b.hit().hover(c.hover).press(crate::press_over(c.hover, c.pressed)), true);
+            }
+            e = e.child(b);
+        }
+        if self.plain {
+            return if disabled { e.dim(0.5) } else { e };
+        }
+        shell(k, e, [0.06, 0.02], self.state, self.invalid && !disabled, self.edit.focused && !disabled)
+    }
+}
+
+/// A multi-line field (`Textarea`): 80 points tall at least, 13/1.35 type, 8 points of padding.
+pub struct TextArea {
+    edit: TextEdit,
+    label: Option<String>,
+    placeholder: String,
+    width: Option<f32>,
+    rows: usize,
+    grow: Option<(usize, usize)>,
+    max_height: Option<f32>,
+    invalid: bool,
+    state: State,
+    edits: EditActs,
+}
+
+impl TextArea {
+    /// Protect the model like a password field. Hidden non-empty values use a fixed one-line
+    /// mask. Clicks and unshifted navigation move to the end; shifted navigation selects all.
+    /// Typing/paste append, or replace the whole value if selected; Backspace deletes at the
+    /// end. Reveal to edit an interior position. Enter inserts a newline; Cmd/Ctrl+Enter submits.
+    pub fn secure(mut self) -> Self {
+        self.edit.set_secure(true);
+        self
+    }
+    /// Show the text without enabling undo, copy, cut, IME or accessibility text.
+    /// Toggling preserves the model selection until a hidden edit or navigation occurs.
+    pub fn revealed(mut self, revealed: bool) -> Self {
+        self.edit.set_revealed(revealed);
+        self.edits.visual(move |e| e.revealed(revealed));
+        self
+    }
+    pub fn new(edit: &TextEdit) -> TextArea {
+        TextArea {
+            edit: edit.clone(),
+            label: None,
+            placeholder: String::new(),
+            width: Some(280.0),
+            rows: 3,
+            grow: None,
+            max_height: None,
+            invalid: false,
+            state: State::Rest,
+            edits: EditActs::default(),
+        }
+    }
+    pub fn placeholder(mut self, p: impl Into<String>) -> Self {
+        self.placeholder = p.into();
+        self
+    }
+    /// The accessible name, as [`TextInput::label`].
+    pub fn label(mut self, l: impl Into<String>) -> Self {
+        self.label = Some(l.into());
+        self
+    }
+    pub fn width(mut self, w: Option<f32>) -> Self {
+        self.width = w;
+        self
+    }
+    pub fn rows(mut self, r: usize) -> Self {
+        self.rows = r.max(1);
+        self
+    }
+    /// Fit the text: at least `min_rows` lines tall, growing with each wrapped line up to
+    /// `max_rows`, then scrolling inside with the caret kept in view. The height springs on
+    /// the kit's control motion.
+    pub fn auto_grow(mut self, min_rows: usize, max_rows: usize) -> Self {
+        let min = min_rows.max(1);
+        self.grow = Some((min, max_rows.max(min)));
+        self
+    }
+    /// Cap the field's height and scroll overflowing text. With [`TextArea::auto_grow`],
+    /// also stop growing at this many points of text.
+    pub fn max_height(mut self, h: f32) -> Self {
+        self.max_height = Some(h);
+        self
+    }
+    pub fn animate_edit_layout(mut self) -> Self {
+        self.edits.handlers.push(Box::new(El::animate_edit_layout));
+        self
+    }
+    /// See [`El::wrap_anywhere`](rune::El::wrap_anywhere).
+    pub fn wrap_anywhere(mut self) -> Self {
+        self.edits.visual(El::wrap_anywhere);
+        self
+    }
+    pub fn invalid(mut self, i: bool) -> Self {
+        self.invalid = i;
+        self
+    }
+    /// Marks the field invalid, as [`TextInput::error`]: a one point red edge and a 10% red
+    /// tint, plus red text and placeholder when the kit sets `invalid_text`.
+    pub fn error(mut self, on: bool) -> Self {
+        self.invalid = on;
+        self
+    }
+    pub fn state(mut self, s: State) -> Self {
+        self.state = s;
+        self
+    }
+    pub fn disabled(mut self, d: bool) -> Self {
+        if d {
+            self.state = State::Disabled;
+        }
+        self
+    }
+    pub fn on_edit<S: 'static>(mut self, f: impl for<'a> Fn(&'a mut S) -> &'a mut TextEdit + 'static) -> Self {
+        self.edits.edit(f);
+        self
+    }
+    pub fn on_submit<S: 'static>(mut self, f: impl Fn(&mut S, &mut Tx) + 'static) -> Self {
+        self.edits.submit(f);
+        self
+    }
+    pub fn on_key<S: 'static>(mut self, f: impl Fn(&mut S, &rune::KeyEvent, &mut Tx) -> bool + 'static) -> Self {
+        self.edits.key(f);
+        self
+    }
+    pub fn on_change<S: 'static>(mut self, f: impl Fn(&mut S, &mut Tx) + 'static) -> Self {
+        self.edits.change(f);
+        self
+    }
+    rich_forwarders!();
+
+    pub fn build(self, k: &Kit) -> El {
+        let c = &k.c;
+        let disabled = self.state == State::Disabled;
+        let style = TextStyle { line_height: (13.0f32 * 1.35 * 2.0).round() / 2.0, ..k.ty.ui };
+        let red = self.invalid && !disabled && k.invalid_text;
+        let danger = danger_ink(k);
+        let ink = if red { danger } else { c.text_base };
+        let hint = if red { danger } else { c.text_faint };
+        let field = text_input(&self.edit, style)
+            .key("input")
+            .w_full()
+            .color(ink)
+            .rich_style(kit_rich_style(k))
+            .placeholder(self.placeholder.clone(), hint)
+            .caret(ink, k.selection());
+        let field = name_field(field, self.label.as_deref(), &self.placeholder, None, disabled);
+        let field = self.edits.apply(field, disabled);
+        let line = style.line_px();
+        let mut e = col().role("textbox").padding(8.0);
+        e = if let Some((min_rows, max_rows)) = self.grow {
+            let viewport = rune::auto_grow(field, min_rows, max_rows);
+            e.child(match self.max_height {
+                Some(h) => viewport.max_h(h.min(max_rows as f32 * line).max(line)),
+                None => viewport,
+            })
+        } else if let Some(h) = self.max_height {
+            let max_inner = (h - 16.0).max(line);
+            let min_inner = (self.rows as f32 * line).max(80.0 - 16.0).min(max_inner);
+            let viewport = col()
+                .key("scroll")
+                .w_full()
+                .shrink()
+                .min_h(min_inner)
+                .max_h(max_inner)
+                .scroll(rune::ScrollSpec { stick_bottom: false })
+                .child(field.animate_edit_layout());
+            e.min_h(min_inner + 16.0).child(viewport)
+        } else {
+            // A <textarea rows=3>: rows of its line height plus padding, at least 80.
+            e.min_h((self.rows as f32 * line + 16.0).max(80.0)).child(field)
+        };
+        e = match self.width {
+            Some(w) => e.w(w),
+            None => e.w_full(),
+        };
+        shell(k, e, [0.02, 0.0], self.state, self.invalid && !disabled, self.edit.focused && !disabled)
+    }
+}
+
+/// The older labelled field (`components/text-field`): label over a bordered 32 point input.
+pub struct TextField {
+    label: String,
+    edit: TextEdit,
+    placeholder: String,
+    hide_label: bool,
+    ghost: bool,
+    multiline: bool,
+    copyable: bool,
+    prefix: Option<El>,
+    trailing: Option<El>,
+    suffix: Option<El>,
+    invalid: bool,
+    error: Option<String>,
+    state: State,
+    edits: EditActs,
+    copy_acts: Acts,
+}
+
+impl TextField {
+    pub fn new(label: impl Into<String>, edit: &TextEdit) -> TextField {
+        TextField {
+            label: label.into(),
+            edit: edit.clone(),
+            placeholder: String::new(),
+            hide_label: false,
+            ghost: false,
+            multiline: false,
+            copyable: false,
+            prefix: None,
+            trailing: None,
+            suffix: None,
+            invalid: false,
+            error: None,
+            state: State::Rest,
+            edits: EditActs::default(),
+            copy_acts: Acts::default(),
+        }
+    }
+    pub fn placeholder(mut self, p: impl Into<String>) -> Self {
+        self.placeholder = p.into();
+        self
+    }
+    pub fn hide_label(mut self) -> Self {
+        self.hide_label = true;
+        self
+    }
+    pub fn ghost(mut self) -> Self {
+        self.ghost = true;
+        self
+    }
+    pub fn multiline(mut self) -> Self {
+        self.multiline = true;
+        self
+    }
+    pub fn copyable(mut self) -> Self {
+        self.copyable = true;
+        self
+    }
+    /// Trailing accessory element inside the field's box.
+    pub fn trailing(mut self, e: El) -> Self {
+        self.trailing = Some(e);
+        self
+    }
+    /// A leading accessory inside the field's box, before the text (a currency sign, a
+    /// picker).
+    pub fn prefix(mut self, e: El) -> Self {
+        self.prefix = Some(e);
+        self
+    }
+    /// A trailing accessory right after the text, before [`Self::trailing`] and the copy
+    /// button.
+    pub fn suffix(mut self, e: El) -> Self {
+        self.suffix = Some(e);
+        self
+    }
+    /// The red edge and tint of an invalid value, without a message: the value keeps the
+    /// field's own ink. Use [`Self::error`] to show the sentence under the box as well.
+    pub fn invalid(mut self, on: bool) -> Self {
+        self.invalid = on;
+        self
+    }
+    /// The trailing copy button's press.
+    pub fn on_action<S: 'static>(mut self, f: impl Fn(&mut S, &mut Tx) + 'static) -> Self {
+        self.copy_acts.press_tx(f);
+        self
+    }
+    /// The sentence under the box, announced as it appears and read again as the field's
+    /// description. It also marks the field invalid: red edge, tint and message.
+    pub fn error(mut self, e: impl Into<String>) -> Self {
+        self.error = Some(e.into());
+        self
+    }
+    pub fn disabled(mut self, d: bool) -> Self {
+        if d {
+            self.state = State::Disabled;
+        }
+        self
+    }
+    pub fn on_edit<S: 'static>(mut self, f: impl for<'a> Fn(&'a mut S) -> &'a mut TextEdit + 'static) -> Self {
+        self.edits.edit(f);
+        self
+    }
+    rich_forwarders!();
+
+    pub fn build(self, k: &Kit) -> El {
+        let c = &k.c;
+        let danger = danger_ink(k);
+        let body = TextStyle::new(14.0, 400.0).lh(21.0);
+        let field = text_input(&self.edit, body)
+            .key("input")
+            .grow(1.0)
+            .shrink()
+            .color(c.text_strong)
+            .rich_style(kit_rich_style(k))
+            .placeholder(self.placeholder.clone(), c.text_weak)
+            .caret(c.text_strong, k.selection());
+        let field = if self.multiline { field } else { field.single_line() };
+        // The error describes the editor; the label above names it.
+        let field = name_field(
+            field,
+            Some(self.label.as_str()),
+            &self.placeholder,
+            self.error.as_deref(),
+            self.state == State::Disabled,
+        );
+        let field = self.edits.apply(field, self.state == State::Disabled);
+        let mut wrapper = row()
+            .key("wrapper")
+            .w_full()
+            .min_h(32.0)
+            .px(12.0)
+            .py(if self.multiline { 6.0 } else { 0.0 })
+            .center_y();
+        if let Some(p) = self.prefix {
+            wrapper = wrapper.child(row().key("prefix").self_center().center_y().pr(8.0).child(p));
+        }
+        wrapper = wrapper.child(field);
+        if !self.ghost {
+            // The invalid box keeps the card and takes the theme's red: `danger.bg` is a solid
+            // red in some kits (Windows 7's close button), which would swallow the value.
+            let (fill, border) = if self.error.is_some() || self.invalid {
+                (over(k.alpha(danger, 0.10), c.bg_base), danger)
+            } else {
+                (Color::TRANSPARENT, c.border_weak)
+            };
+            wrapper = wrapper.radius(k.radius.md).fill(fill).border(1.0, border);
+        }
+        if let Some(s) = self.suffix {
+            wrapper = wrapper.child(row().key("suffix").self_center().center_y().pl(8.0).child(s));
+        }
+        if let Some(t) = self.trailing {
+            wrapper = wrapper.child(row().key("trailing").self_center().center_y().child(t));
+        }
+        if self.copyable {
+            let mut b = row()
+                .key("copy")
+                .role("button")
+                .label("Copy")
+                .size(24.0, 24.0)
+                .center()
+                .radius(k.radius.md)
+                .hover(c.hover)
+                .child(icon(k.glyph.copy, 16.0).color(c.std_icon))
+                .disabled(self.state == State::Disabled);
+            if self.state != State::Disabled {
+                b = self.copy_acts.apply(b.hit().hover(c.hover).press(crate::press_over(c.hover, c.pressed)), true);
+            }
+            wrapper = wrapper.pr(4.0).child(b);
+        }
+        let mut root = col().role("textbox").gap(8.0).w_full();
+        if !self.hide_label {
+            root = root.child(
+                text(self.label.clone()).key("label").font(k.ty.text_xsmall_medium).color(c.text_weak).a11y_hidden(),
+            );
+        }
+        root = root.child(wrapper);
+        if let Some(e) = &self.error {
+            // Announced as it appears, and read again as the field's description.
+            root = root.child(
+                text(e.clone())
+                    .key("error")
+                    .font(k.ty.text_xsmall_medium)
+                    .color(danger)
+                    .live_region(rune::LiveRegion::Assertive),
+            );
+        }
+        if self.state == State::Disabled { root.dim(0.5) } else { root }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use rune::{Cx, Env, Key, KeyEvent, Mods, Runtime, TextEdit, col, text};
+
+    use super::*;
+
+    /// The Windows 7 preset keeps `danger.fg` white, for ink on its solid close-button red: a
+    /// field that drew its invalid edge in that ink would be invisible on the light card.
+    #[derive(Default)]
+    struct App {
+        name: TextEdit,
+        plain: bool,
+        red_text: bool,
+    }
+
+    fn view(s: &App, _: &mut Cx<App>) -> El {
+        let mut k = Kit::win7(false);
+        k.invalid_text = s.red_text;
+        let mut field = TextInput::new(&s.name)
+            .placeholder("Amount")
+            .label("Amount")
+            .prefix(text("$"))
+            .suffix(text("kg"))
+            .error(true)
+            .on_edit(|s: &mut App| &mut s.name);
+        if s.plain {
+            field = field.plain();
+        }
+        col().items_start().child(field.build(&k).key("amount"))
+    }
+
+    fn searched(s: &TextEdit, _: &mut Cx<TextEdit>) -> El {
+        let k = Kit::win7(true);
+        col().child(TextInput::new(s).placeholder("Search").search_icon(&k).build(&k).key("search"))
+    }
+
+    fn older(s: &TextEdit, _: &mut Cx<TextEdit>) -> El {
+        let k = Kit::win7(false);
+        col().items_start().child(
+            TextField::new("Amount", s)
+                .placeholder("Amount")
+                .error("Required")
+                .prefix(text("$"))
+                .build(&k)
+                .key("older"),
+        )
+    }
+
+    fn runtime(state: App) -> Runtime<App> {
+        let mut rt = Runtime::new(state, view, (400.0, 200.0), Env::new(false, 1.0));
+        rt.frame(0.0);
+        rt
+    }
+
+    #[test]
+    fn an_error_field_takes_the_danger_tint_its_red_text_and_both_slots() {
+        let app = App { red_text: true, ..App::default() };
+        let red = {
+            let mut k = Kit::win7(false);
+            k.invalid_text = true;
+            danger_ink(&k)
+        };
+        let rt = runtime(app);
+        let els = rt.elements();
+        let at = |key: &str| els.iter().find(|e| e.key.as_deref() == Some(key));
+        let amount = at("amount").unwrap_or_else(|| panic!("no field"));
+        let k = Kit::win7(false);
+        assert_eq!(amount.fill, over(k.alpha(red, 0.10), k.c.bg_base), "the card steps into the danger hue");
+        assert_ne!(amount.fill, k.c.bg_base, "an invalid field is not the plain card");
+        let input = at("input").unwrap_or_else(|| panic!("no editor"));
+        assert_eq!(input.text_color, Some(red), "the value reads in the theme's danger red");
+        let (prefix, suffix) = (
+            at("prefix").unwrap_or_else(|| panic!("no prefix")),
+            at("suffix").unwrap_or_else(|| panic!("no suffix")),
+        );
+        assert!(prefix.rect[0] < input.rect[0], "the prefix leads the text");
+        assert!(suffix.rect[0] >= input.rect[0] + input.rect[2], "the suffix follows it");
+        assert!(prefix.rect[0] >= amount.rect[0] && suffix.rect[0] + suffix.rect[2] <= amount.rect[0] + amount.rect[2]);
+    }
+
+    #[test]
+    fn an_invalid_field_without_red_text_keeps_its_ink() {
+        let rt = runtime(App::default());
+        let els = rt.elements();
+        let k = Kit::win7(false);
+        let input = els.iter().find(|e| e.key.as_deref() == Some("input")).unwrap_or_else(|| panic!("no editor"));
+        assert_eq!(input.text_color, Some(k.c.text_base), "`invalid_text` off leaves the ink alone");
+        assert_ne!(danger_ink(&k), k.c.danger.fg, "the danger red is not the kit's white danger ink");
+    }
+
+    #[test]
+    fn pressing_an_error_field_focuses_it_and_typing_reaches_the_model() {
+        let mut rt = runtime(App { red_text: true, ..App::default() });
+        let (x, y) = rt.find("amount").unwrap_or_else(|| panic!("no field"));
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(0.0);
+        for c in ["1", "2"] {
+            rt.key(KeyEvent { key: Key::Text(c.into()), mods: Mods::default() });
+            rt.frame(0.0);
+        }
+        assert_eq!(rt.state.name.text, "12", "the press reached the editor inside the box");
+        let els = rt.elements();
+        let input = els.iter().find(|e| e.key.as_deref() == Some("input")).unwrap_or_else(|| panic!("no editor"));
+        assert!(input.focused, "the editor holds the keyboard");
+        assert!(input.caret.is_some(), "and draws its caret");
+    }
+
+    #[test]
+    fn a_plain_error_field_writes_its_value_in_the_theme_red() {
+        let rt = runtime(App { plain: true, ..App::default() });
+        let els = rt.elements();
+        let k = Kit::win7(false);
+        let input = els.iter().find(|e| e.key.as_deref() == Some("input")).unwrap_or_else(|| panic!("no editor"));
+        assert_eq!(input.text_color, Some(danger_ink(&k)), "a borderless field says it with red text");
+    }
+
+    #[test]
+    fn the_search_shorthand_puts_the_magnifier_before_the_text() {
+        let mut rt = Runtime::new(TextEdit::default(), searched, (300.0, 100.0), Env::new(true, 1.0));
+        rt.frame(0.0);
+        let els = rt.elements();
+        let lead = els
+            .iter()
+            .find(|e| e.key.as_deref() == Some("leading"))
+            .unwrap_or_else(|| panic!("no magnifier"));
+        let input = els.iter().find(|e| e.key.as_deref() == Some("input")).unwrap_or_else(|| panic!("no editor"));
+        assert!(lead.rect[0] < input.rect[0]);
+        assert_eq!(lead.rect[2], 8.0 + 16.0, "the box's 8 point inset and the 16 point glyph");
+    }
+
+    #[test]
+    fn the_older_fields_error_reads_in_the_danger_red_and_keeps_its_prefix() {
+        let mut rt = Runtime::new(TextEdit::default(), older, (300.0, 120.0), Env::new(false, 1.0));
+        rt.frame(0.0);
+        let els = rt.elements();
+        let k = Kit::win7(false);
+        let message = els.iter().find(|e| e.key.as_deref() == Some("error")).unwrap_or_else(|| panic!("no error"));
+        assert_eq!(message.text.as_deref(), Some("Required"));
+        assert_eq!(message.text_color, Some(danger_ink(&k)));
+        assert_ne!(message.text_color, Some(k.c.danger.fg), "not the white that ink on red needs");
+        assert!(els.iter().any(|e| e.key.as_deref() == Some("prefix")));
+    }
+}

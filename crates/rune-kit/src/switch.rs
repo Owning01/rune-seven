@@ -4,6 +4,22 @@ use rune::{El, TextStyle, Tx, el, row, text};
 
 use crate::{Acts, ControlSize, Kit, State, over, shadows};
 
+/// A compact switch's label: the kit's small face on the 16-point line of the Mini track, so
+/// the label and the control share one row.
+fn compact_label(k: &Kit) -> TextStyle {
+    k.ty.small.lh(16.0)
+}
+
+/// The standard appearance's label: the label step on the same 16-point line as its track.
+fn standard_label(k: &Kit) -> TextStyle {
+    k.ty.scale().label.lh(16.0)
+}
+
+/// The description under a switch: the kit's caption, a whole-point line under the label.
+fn description_style(k: &Kit) -> TextStyle {
+    k.ty.caption()
+}
+
 pub struct Switch {
     label: Option<String>,
     checked: bool,
@@ -89,16 +105,16 @@ impl Switch {
             root = root.label(l.clone());
             if !self.hide_label {
                 let (font, color) = if self.standard {
-                    (k.ty.text_small.lh(16.0), c.std_text)
+                    (standard_label(k), c.std_text)
                 } else {
-                    (TextStyle { line_height: 16.0, ..k.ty.small }, c.text_faint)
+                    (compact_label(k), c.text_faint)
                 };
                 root = root.child(text(l.clone()).key("label").font(font).color(color).a11y_hidden());
             }
         }
         if let Some(d) = &self.description {
             root = root.description(d.clone()).child(
-                text(d.clone()).key("description").font(k.ty.text_xsmall.lh(15.6)).color(c.std_text).a11y_hidden(),
+                text(d.clone()).key("description").font(description_style(k)).color(c.std_text).a11y_hidden(),
             );
         }
         root = root.child(control.key("control").focus_ring(2.0, 1.0, c.border_focus).a11y_hidden());
@@ -175,5 +191,37 @@ impl Switch {
         };
         thumb = shadows(k, thumb, &k.elevation.knob).motion(k.motion.control);
         el().size(28.0, 16.0).radius(8.0).fill(fill).border(1.0, border).motion(k.motion.control).child(thumb)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The invariant the 96 DPI grid asks of every run of text: a whole-point line that clears
+    /// its size, at a weight Segoe UI actually ships on Windows 7 (400 or 600, never 500).
+    fn sits_on_the_grid(name: &str, style: TextStyle) {
+        let line = style.line_px();
+        assert_eq!(line, line.round(), "{name}: a {line}-point line lands between rows");
+        assert!(line >= style.size, "{name}: a {line}-point line clears its {} size", style.size);
+        assert!(
+            style.weight == crate::typography::REGULAR || style.weight == crate::typography::STRONG,
+            "{name}: weight {} has no cut in Segoe UI",
+            style.weight
+        );
+    }
+
+    #[test]
+    fn switch_text_sits_on_whole_point_lines() {
+        let kits = [
+            Kit::neutral(false),
+            Kit::neutral(true),
+            Kit::win7(false).with_font_scale(crate::FontScale::Large),
+        ];
+        for k in kits {
+            sits_on_the_grid("compact label", compact_label(&k));
+            sits_on_the_grid("standard label", standard_label(&k));
+            sits_on_the_grid("description", description_style(&k));
+        }
     }
 }

@@ -1,8 +1,20 @@
 //! Checkbox (`@opencode/ui` forms/checkbox).
 
-use rune::{Color, El, Icon, Tx, col, el, icon, row, text};
+use rune::{Color, El, Icon, TextStyle, Tx, col, el, icon, row, text};
 
 use crate::{Acts, Kit, State};
+
+/// The label's font: the label step on a 24-point line, the row a 16-point box centres in as
+/// one click target.
+fn label_style(k: &Kit) -> TextStyle {
+    k.ty.scale().label.lh(24.0)
+}
+
+/// A checkbox's description: the kit's caption, the help text under a control, on a whole-point
+/// line five points over its 11-point size.
+fn description_style(k: &Kit) -> TextStyle {
+    k.ty.caption()
+}
 
 pub struct Checkbox {
     label: Option<String>,
@@ -109,14 +121,45 @@ impl Checkbox {
             // The label and description above say it.
             let mut content = col().key("content").a11y_hidden();
             if !self.hide_label {
-                content = content.child(text(l.clone()).key("label").font(k.ty.text_small.lh(24.0)).color(c.std_text));
+                content = content.child(text(l.clone()).key("label").font(label_style(k)).color(c.std_text));
             }
             if let Some(d) = &self.description {
                 content =
-                    content.child(text(d.clone()).key("description").font(k.ty.text_xsmall.lh(15.6)).color(c.std_text));
+                    content.child(text(d.clone()).key("description").font(description_style(k)).color(c.std_text));
             }
             root = root.child(content);
         }
         self.acts.apply(root.focusable(!disabled).disabled(disabled), !disabled)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The invariant the 96 DPI grid asks of every run of text: a whole-point line that clears
+    /// its size, at a weight Segoe UI actually ships on Windows 7 (400 or 600, never 500).
+    fn sits_on_the_grid(name: &str, style: TextStyle) {
+        let line = style.line_px();
+        assert_eq!(line, line.round(), "{name}: a {line}-point line lands between rows");
+        assert!(line >= style.size, "{name}: a {line}-point line clears its {} size", style.size);
+        assert!(
+            style.weight == crate::typography::REGULAR || style.weight == crate::typography::STRONG,
+            "{name}: weight {} has no cut in Segoe UI",
+            style.weight
+        );
+    }
+
+    #[test]
+    fn checkbox_text_sits_on_whole_point_lines() {
+        let kits = [
+            Kit::neutral(false),
+            Kit::neutral(true),
+            Kit::win7(false).with_font_scale(crate::FontScale::Large),
+        ];
+        for k in kits {
+            sits_on_the_grid("label", label_style(&k));
+            sits_on_the_grid("description", description_style(&k));
+        }
     }
 }

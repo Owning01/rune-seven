@@ -5,6 +5,23 @@ use rune::{El, Icon, TextEdit, TextStyle, Tx, col, el, icon, row, text, text_inp
 
 use crate::Kit;
 
+/// A row's label: the kit's body face, running text at 14 on its 21-point line.
+fn item_style(k: &Kit) -> TextStyle {
+    k.ty.scale().body
+}
+
+/// A group's header: the body face at 600, the one weight over regular that Segoe UI has at
+/// 96 DPI, so a header reads as a header and not as another row.
+fn header_style(k: &Kit) -> TextStyle {
+    k.ty.scale().body_strong
+}
+
+/// The search field's text: the body size on the 20-point line the field's 8-point padding
+/// frames, a whole point its own.
+fn search_style(k: &Kit) -> TextStyle {
+    k.ty.scale().body.lh(20.0)
+}
+
 pub struct ListItem {
     label: String,
     group: Option<String>,
@@ -93,10 +110,10 @@ impl List {
 
     pub fn build(self, k: &Kit) -> El {
         let c = &k.c;
-        let item_font = TextStyle::new(14.0, 500.0).lh(21.0);
+        let item_font = item_style(k);
         let mut root = col().w_full().gap(12.0);
         if let Some((edit, placeholder)) = &self.search {
-            let mut input = text_input(edit, TextStyle::new(14.0, 400.0).lh(20.0))
+            let mut input = text_input(edit, search_style(k))
                 .single_line()
                 .key("input")
                 .label(placeholder.clone())
@@ -136,7 +153,7 @@ impl List {
                     .px(48.0)
                     .py(32.0)
                     .center()
-                    .child(text(self.empty).font(TextStyle::new(14.0, 400.0).lh(21.0)).color(c.text_weak)),
+                    .child(text(self.empty).font(item_font).color(c.text_weak)),
             );
         }
         let n = self.items.len();
@@ -170,7 +187,7 @@ impl List {
                             .pl(8.0)
                             .pr(12.0)
                             .fill(c.surface_raised)
-                            .child(text(name.clone()).font(TextStyle::new(14.0, 500.0).lh(21.0)).color(c.text_weak))
+                            .child(text(name.clone()).font(header_style(k)).color(c.text_weak))
                             .a11y_hidden(),
                     );
                 }
@@ -239,5 +256,41 @@ impl List {
 impl Default for List {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The invariant the 96 DPI grid asks of every run of text: a whole-point line that clears
+    /// its size, at a weight Segoe UI actually ships on Windows 7 (400 or 600, never 500).
+    fn sits_on_the_grid(name: &str, style: TextStyle) {
+        let line = style.line_px();
+        assert_eq!(line, line.round(), "{name}: a {line}-point line lands between rows");
+        assert!(line >= style.size, "{name}: a {line}-point line clears its {} size", style.size);
+        assert!(
+            style.weight == crate::typography::REGULAR || style.weight == crate::typography::STRONG,
+            "{name}: weight {} has no cut in Segoe UI",
+            style.weight
+        );
+    }
+
+    #[test]
+    fn list_text_sits_on_whole_point_lines() {
+        let kits = [
+            Kit::neutral(false),
+            Kit::neutral(true),
+            Kit::win7(false).with_font_scale(crate::FontScale::Large),
+        ];
+        for k in kits {
+            sits_on_the_grid("row", item_style(&k));
+            sits_on_the_grid("group header", header_style(&k));
+            sits_on_the_grid("search field", search_style(&k));
+        }
+        // A header is heavier than its rows: 500 landed on Regular on Windows 7, so it has to
+        // ask for the semibold cut by name.
+        let k = Kit::neutral(false);
+        assert!(header_style(&k).weight > item_style(&k).weight, "a group header outweighs its rows");
     }
 }

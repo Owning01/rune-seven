@@ -13,10 +13,21 @@ use crate::{Kit, Markdown};
 #[path = "notes_tests.rs"]
 mod tests;
 
-const CAPS: TextStyle = TextStyle { features: "'tnum' 1", ..TextStyle::new(11.0, 560.0).lh(18.0).tracking(0.5) };
-const CELL: TextStyle = TextStyle { features: "'tnum' 1", ..TextStyle::new(13.5, 430.0).lh(20.0).tracking(-0.1) };
+/// A block's kicker: 11-point caps on an 18-point line, so its box sits inside a 20-point
+/// cell row; 600, the one weight over regular Segoe UI ships (a 560 request lands on Regular).
+const CAPS: TextStyle = TextStyle { features: "'tnum' 1", ..TextStyle::new(11.0, 600.0).lh(18.0).tracking(0.5) };
+/// A fact's value or a compare pane's body: the body size on a 20-point line, a point under the
+/// body token's, for the dense rows of a note.
+const CELL: TextStyle = TextStyle { features: "'tnum' 1", ..TextStyle::new(14.0, 400.0).lh(20.0).tracking(-0.1) };
+/// A line of code: the mono size on a 19-point line, so the line's 1.5-point padding leaves the
+/// row 22 points tall.
 const CODE: TextStyle =
-    TextStyle { family: Family::Mono, features: "'tnum' 1", ..TextStyle::new(12.2, 430.0).lh(19.0) };
+    TextStyle { family: Family::Mono, features: "'tnum' 1", ..TextStyle::new(12.0, 400.0).lh(19.0) };
+/// The status word beside a fact's dot: the label size on the cell's 20-point line, so the
+/// status and the value share a baseline, at 600.
+const STATUS: TextStyle = TextStyle::new(12.0, 600.0).lh(20.0);
+/// The size bar's legend: the label size on the kicker's 18-point line.
+const LEGEND: TextStyle = TextStyle::new(12.0, 400.0).lh(18.0);
 
 /// A parsed piece of a [`Note`]: either plain Markdown or a structured block.
 #[derive(Clone, Debug, PartialEq)]
@@ -340,7 +351,7 @@ fn draw_facts(key: &str, rows: &[(String, String)], k: &Kit) -> El {
             let tone = status_color(st, k);
             right = right
                 .child(el().w(7.0).h(7.0).radius(3.5).fill(tone))
-                .child(text(st).font(TextStyle::new(12.5, 580.0)).color(tone));
+                .child(text(st).font(STATUS).color(tone));
         }
         if !rest.is_empty() {
             right = right.child(text(rest).font(CELL).color(c.text_base));
@@ -433,7 +444,7 @@ fn draw_steps(key: &str, steps: &[StepRow], k: &Kit) -> El {
             .gap(9.0)
             .center_y()
             .child(dot)
-            .child(text(&step.title).font(TextStyle::new(13.5, 540.0)).color(c.text_base).a11y_hidden());
+            .child(text(&step.title).font(k.ty.ui_medium).color(c.text_base).a11y_hidden());
         if let Some(note) = &step.note {
             r = r.child(spacer()).child(text(note).font(k.ty.ui).color(c.text_muted).a11y_hidden());
         }
@@ -475,7 +486,7 @@ fn draw_size(key: &str, size: &SizeBar, k: &Kit) -> El {
         legend =
             legend.child(
                 row().gap(5.0).center_y().child(el().w(7.0).h(7.0).radius(2.0).fill(fill)).child(
-                    text(format!("{name} +{adds} −{dels}")).font(TextStyle::new(12.0, 480.0)).color(c.text_base),
+                    text(format!("{name} +{adds} −{dels}")).font(LEGEND).color(c.text_base),
                 ),
             );
     }
@@ -559,4 +570,37 @@ fn draw_callout(key: &str, label: Option<&str>, body: &str, k: &Kit) -> El {
         .fill(c.info.fg.alpha(0.08))
         .child(el().w(3.0).h_full().radius(1.5).fill(c.info.fg))
         .child(inner)
+}
+
+#[cfg(test)]
+mod grid {
+    use super::*;
+
+    /// The invariant the 96 DPI grid asks of every run of text: a whole-point line that clears
+    /// its size, at a weight Segoe UI actually ships on Windows 7 (400 or 600, never 500).
+    fn sits_on_the_grid(name: &str, style: TextStyle) {
+        let line = style.line_px();
+        assert_eq!(line, line.round(), "{name}: a {line}-point line lands between rows");
+        assert!(line >= style.size, "{name}: a {line}-point line clears its {} size", style.size);
+        assert!(
+            style.weight == crate::typography::REGULAR || style.weight == crate::typography::STRONG,
+            "{name}: weight {} has no cut in Segoe UI",
+            style.weight
+        );
+    }
+
+    #[test]
+    fn note_text_sits_on_whole_point_lines() {
+        for dark in [false, true] {
+            let k = Kit::neutral(dark);
+            sits_on_the_grid("kicker", CAPS);
+            sits_on_the_grid("cell", CELL);
+            sits_on_the_grid("code", CODE);
+            sits_on_the_grid("status", STATUS);
+            sits_on_the_grid("legend", LEGEND);
+            sits_on_the_grid("step title", k.ty.ui_medium);
+        }
+        // The code fence's lines are code: the mono family, whatever size draws them.
+        assert_eq!(CODE.family, Family::Mono);
+    }
 }

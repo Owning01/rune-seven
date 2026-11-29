@@ -4,6 +4,23 @@ use rune::{El, Shadow, TextStyle, Tx, col, el, row, text};
 
 use crate::{Acts, Kit, State, over};
 
+/// An item's label: the body face on the 20-point line of the stack that holds its 16-point
+/// dot, so the first line and the control share a row.
+fn item_label(k: &Kit) -> TextStyle {
+    k.ty.scale().body.lh(20.0)
+}
+
+/// The help text under an item or a group: the kit's caption, a whole-point line under the
+/// label.
+fn description_style(k: &Kit) -> TextStyle {
+    k.ty.caption()
+}
+
+/// A group's name: the label step, one size over its own description.
+fn group_label(k: &Kit) -> TextStyle {
+    k.ty.scale().label
+}
+
 pub struct RadioItem {
     label: String,
     description: Option<String>,
@@ -92,12 +109,13 @@ impl RadioItem {
             control = control.outline(2.0, 1.0, c.border_focus);
         }
         let label_color = if disabled { c.text_muted } else { c.text_base };
-        let mut words = col().key("text").gap(6.0).child(
-            text(self.label.clone()).key("label").font(TextStyle { line_height: 20.0, ..k.ty.ui }).color(label_color),
-        );
+        let mut words = col()
+            .key("text")
+            .gap(6.0)
+            .child(text(self.label.clone()).key("label").font(item_label(k)).color(label_color));
         if let Some(d) = &self.description {
             let color = if disabled { c.text_faint } else { c.text_muted };
-            words = words.child(text(d.clone()).key("description").font(k.ty.small.lh(11.0)).color(color));
+            words = words.child(text(d.clone()).key("description").font(description_style(k)).color(color));
         }
         // Checked follows `focus_selected`; the label and description say what the words do.
         let root = row()
@@ -152,12 +170,14 @@ impl RadioGroup {
         if let Some(l) = &self.label {
             root = root
                 .label(l.clone())
-                .child(text(l.clone()).key("label").font(k.ty.small.lh(11.0)).color(c.text_faint).a11y_hidden());
+                .child(text(l.clone()).key("label").font(group_label(k)).color(c.text_faint).a11y_hidden());
         }
         if let Some(d) = &self.description {
             root = root
                 .description(d.clone())
-                .child(text(d.clone()).key("description").font(k.ty.small.lh(13.2)).color(c.text_faint).a11y_hidden());
+                .child(
+                    text(d.clone()).key("description").font(description_style(k)).color(c.text_faint).a11y_hidden(),
+                );
         }
         let mut items = col().key("items").gap(12.0);
         let n = self.items.len();
@@ -175,5 +195,37 @@ impl RadioGroup {
 impl Default for RadioGroup {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The invariant the 96 DPI grid asks of every run of text: a whole-point line that clears
+    /// its size, at a weight Segoe UI actually ships on Windows 7 (400 or 600, never 500).
+    fn sits_on_the_grid(name: &str, style: TextStyle) {
+        let line = style.line_px();
+        assert_eq!(line, line.round(), "{name}: a {line}-point line lands between rows");
+        assert!(line >= style.size, "{name}: a {line}-point line clears its {} size", style.size);
+        assert!(
+            style.weight == crate::typography::REGULAR || style.weight == crate::typography::STRONG,
+            "{name}: weight {} has no cut in Segoe UI",
+            style.weight
+        );
+    }
+
+    #[test]
+    fn radio_text_sits_on_whole_point_lines() {
+        let kits = [
+            Kit::neutral(false),
+            Kit::neutral(true),
+            Kit::win7(false).with_font_scale(crate::FontScale::Large),
+        ];
+        for k in kits {
+            sits_on_the_grid("item label", item_label(&k));
+            sits_on_the_grid("description", description_style(&k));
+            sits_on_the_grid("group label", group_label(&k));
+        }
     }
 }

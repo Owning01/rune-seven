@@ -32,7 +32,7 @@ Los tres scripts fijan `CARGO_TARGET_DIR=G:\Proyectos\_herramientas\runew7\targe
 ```
 
 - `-Lean` deja `default = []` en `Cargo.toml`: usa Segoe UI/Tahoma del sistema y el exe pesa más de 1 MB menos.
-- `-Accent cobalt|emerald|amber|crimson|slate|violet|teal` cambia el acento del kit (`ACCENT_HUE`/`ACCENT_CHROMA`) y el RGB del icono incrustado.
+- `-Accent cobalt|emerald|amber|crimson|slate|violet|teal` cambia el acento del kit (enum `Win7Accent`) y el RGB del icono incrustado.
 
 ## Qué resuelve
 

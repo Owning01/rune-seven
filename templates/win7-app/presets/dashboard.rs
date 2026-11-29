@@ -6,16 +6,16 @@
 use std::borrow::Cow;
 
 use rune::{
-    Align, App, AppSpec, Cx, El, PerfProfile, WindowOptions, col, oklch, row, text,
+    Align, App, AppSpec, Cx, El, PerfProfile, WindowOptions, col, row, text,
 };
 use rune_kit::{
     Cell, Kit, SegmentedControl, StatCard, StatusBar, Table, TableColumn, TableState,
-    WindowTitlebar,
+    Win7Accent, WindowTitlebar,
 };
 
-/// Acento del kit: hue y chroma OKLCH. `new-win7-app.ps1 -Accent` reescribe estas dos líneas.
-const ACCENT_HUE: f32 = 256.0; // cobalt
-const ACCENT_CHROMA: f32 = 0.172;
+/// Acento del kit: `cobalt`, `emerald`, `amber`, `crimson`, `slate`, `violet` o `teal`.
+/// `new-win7-app.ps1 -Accent` reescribe esta línea.
+const ACCENT: Win7Accent = Win7Accent::Cobalt;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 enum Range {
@@ -93,31 +93,11 @@ fn kpis(range: Range) -> [(&'static str, &'static str, &'static str, &'static st
     }
 }
 
-/// `Kit::win7` con el acento de `ACCENT_HUE` y `ACCENT_CHROMA`, calibrado a WCAG AA por modo.
+/// `Kit::win7` con el acento de `ACCENT`: hue y chroma del esquema, luminosidad OKLCH
+/// calibrada a WCAG AA por modo (5.2:1 con la tinta del modo claro y 4.6:1 con la del oscuro),
+/// así que cambiar de acento nunca rompe el contraste de un botón, un switch, un foco ni un enlace.
 fn kit(dark: bool) -> Kit {
-    let mut k = Kit::win7(dark);
-    let ink = k.c.text_contrast;
-    let target = if dark { 4.6 } else { 5.2 };
-    let passes = |l: f32| {
-        let sampled = oklch(l, ACCENT_CHROMA, ACCENT_HUE).luminance();
-        let (a, b) = (ink.luminance(), sampled);
-        (a.max(b) + 0.05) / (a.min(b) + 0.05) >= target
-    };
-    let (mut lo, mut hi) = if dark { (0.30_f32, 0.98_f32) } else { (0.10_f32, 0.95_f32) };
-    for _ in 0..40 {
-        let mid = (lo + hi) * 0.5;
-        match (dark, passes(mid)) {
-            (true, true) | (false, false) => hi = mid,
-            (true, false) | (false, true) => lo = mid,
-        }
-    }
-    let accent = oklch(if dark { hi } else { lo }, ACCENT_CHROMA, ACCENT_HUE);
-    k.c.bg_accent = accent;
-    k.c.text_accent = accent;
-    k.c.icon_accent = accent;
-    k.c.border_focus = accent;
-    k.c.border_active = accent;
-    k
+    Kit::win7_with_accent(dark, ACCENT)
 }
 
 fn table_state(s: &State) -> &TableState {

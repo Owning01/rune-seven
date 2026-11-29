@@ -14,7 +14,7 @@ path de Cargo y el target-dir apuntando a este repositorio.
 
 -Lean deja las fuentes del sistema (Segoe UI/Tahoma) en vez de las embebidas: el exe
 pesa mas de 1 MB menos.
--Accent cambia el acento del kit y del icono incrustado.
+-Accent elige el Win7Accent del kit (7 esquemas) y el color del icono incrustado.
 
 Los cuatro presets compilan y pasan cargo test tal como se generan.
 
@@ -46,18 +46,18 @@ $ErrorActionPreference = 'Stop'
 
 $Repo = Split-Path -Parent $PSScriptRoot
 $Template = Join-Path $Repo 'templates\win7-app'
-$Invariant = [System.Globalization.CultureInfo]::InvariantCulture
 
-# Hue y chroma OKLCH de Win7Accent (rune-kit) y el RGB del icono que genera
-# rune-win7-build para ese acento.
+# RGB del icono que incrusta rune-win7-build para cada acento. El color del kit no se
+# duplica aca: main.rs usa el enum Win7Accent de rune-kit y el contraste lo resuelve el
+# preset. Las claves son las del ValidateSet de -Accent y el enum usa PascalCase.
 $Accents = @{
-    cobalt  = @{ Hue = 256.0; Chroma = 0.172; Rgb = '37, 99, 235' }
-    emerald = @{ Hue = 152.0; Chroma = 0.158; Rgb = '5, 150, 105' }
-    amber   = @{ Hue = 80.0;  Chroma = 0.14;  Rgb = '217, 119, 6' }
-    crimson = @{ Hue = 12.0;  Chroma = 0.18;  Rgb = '220, 38, 38' }
-    slate   = @{ Hue = 265.0; Chroma = 0.03;  Rgb = '71, 85, 105' }
-    violet  = @{ Hue = 300.0; Chroma = 0.18;  Rgb = '124, 58, 237' }
-    teal    = @{ Hue = 195.0; Chroma = 0.13;  Rgb = '13, 148, 136' }
+    cobalt  = '37, 99, 235'
+    emerald = '5, 150, 105'
+    amber   = '217, 119, 6'
+    crimson = '220, 38, 38'
+    slate   = '71, 85, 105'
+    violet  = '124, 58, 237'
+    teal    = '13, 148, 136'
 }
 
 if (-not (Test-Path -LiteralPath (Join-Path $Template 'Cargo.toml'))) {
@@ -114,7 +114,8 @@ $TargetDir = (Join-Path $Repo 'target').Replace('\', '/')
 $utf8 = [System.Text.UTF8Encoding]::new($false)
 $changed = 0
 foreach ($file in (Get-ChildItem -Recurse -File -LiteralPath $Dest)) {
-    if ($file.Extension -notin @('.toml', '.rs', '.md', '.txt')) {
+    # .lock entra: el nombre del paquete aparece en Cargo.lock y tiene que seguir al nuevo.
+    if ($file.Extension -notin @('.toml', '.rs', '.md', '.txt', '.lock')) {
         continue
     }
     $text = [System.IO.File]::ReadAllText($file.FullName, [System.Text.Encoding]::UTF8)
@@ -136,22 +137,20 @@ foreach ($file in (Get-ChildItem -Recurse -File -LiteralPath $Dest)) {
     }
 }
 
-# Acento: main.rs lleva hue y chroma; build.rs, el RGB del icono.
-$accentSpec = $Accents[$Accent]
-$hue = $accentSpec.Hue.ToString('0.0###', $Invariant)
-$chroma = $accentSpec.Chroma.ToString('0.0###', $Invariant)
+# Acento: main.rs elige el enum Win7Accent; build.rs, el RGB del icono.
+$rgb = $Accents[$Accent]
+$accentEnum = [System.Globalization.CultureInfo]::InvariantCulture.TextInfo.ToTitleCase($Accent)
 $mainPath = Join-Path $Dest 'src\main.rs'
 $mainText = [System.IO.File]::ReadAllText($mainPath, [System.Text.Encoding]::UTF8)
-if ($mainText -notmatch 'const ACCENT_HUE') {
-    throw "El preset '$Preset' no expone ACCENT_HUE/ACCENT_CHROMA; revisa templates/win7-app/presets/$Preset.rs."
+if ($mainText -notmatch 'const ACCENT: Win7Accent') {
+    throw "El preset '$Preset' no expone const ACCENT: Win7Accent; revisa templates/win7-app/presets/$Preset.rs."
 }
-$mainText = [regex]::Replace($mainText, '(?m)^const ACCENT_HUE: f32 = [^;]+;.*$', "const ACCENT_HUE: f32 = $hue; // $Accent")
-$mainText = [regex]::Replace($mainText, '(?m)^const ACCENT_CHROMA: f32 = [^;]+;.*$', "const ACCENT_CHROMA: f32 = $chroma;")
+$mainText = [regex]::Replace($mainText, '(?m)^const ACCENT: Win7Accent = [^;]+;.*$', "const ACCENT: Win7Accent = Win7Accent::$accentEnum;")
 [System.IO.File]::WriteAllText($mainPath, $mainText, $utf8)
 
 $buildPath = Join-Path $Dest 'build.rs'
 $buildText = [System.IO.File]::ReadAllText($buildPath, [System.Text.Encoding]::UTF8)
-$buildText = [regex]::Replace($buildText, '(?m)^const ACCENT: \(u8, u8, u8\) = [^;]+;.*$', "const ACCENT: (u8, u8, u8) = ($($accentSpec.Rgb)); // $Accent")
+$buildText = [regex]::Replace($buildText, '(?m)^const ACCENT: \(u8, u8, u8\) = [^;]+;.*$', "const ACCENT: (u8, u8, u8) = ($rgb); // $Accent")
 [System.IO.File]::WriteAllText($buildPath, $buildText, $utf8)
 
 $quote = [char]34
@@ -166,4 +165,5 @@ Write-Host "  .\scripts\dev-win7.ps1 -Package $Name -Snap snap\$Name.png$leanFla
 Write-Host "  .\scripts\dev-win7.ps1 -Package $Name -Tree$leanFlag"
 Write-Host "  .\scripts\dev-win7.ps1 -Package $Name -Audit$leanFlag"
 Write-Host "  .\scripts\ship-win7.ps1 -Package $Name -Zip$leanFlag"
-Write-Host "  cargo test --manifest-path $quote$Dest\Cargo.toml$quote"
+Write-Host "  Push-Location $quote$Dest$quote; cargo test; Pop-Location   # reutiliza <repo>\target"
+Write-Host "  cargo test --manifest-path $quote$Dest\Cargo.toml$quote      # compila en $Dest\target"

@@ -37,11 +37,11 @@ Desde la raíz del repositorio:
 .\scripts\new-win7-app.ps1 -Name gestion -Preset crud -Dest $env:TEMP\runew7-p-crud
 ```
 
-`-Lean` deja las fuentes del sistema (Segoe UI/Tahoma) en vez de las embebidas: reescribe `Cargo.toml` a `default = []` y el exe pesa más de 1 MB menos. `-Accent` elige el acento del kit y del icono entre `cobalt` (default), `emerald`, `amber`, `crimson`, `slate`, `violet` y `teal`: reescribe `ACCENT_HUE`/`ACCENT_CHROMA` en `src/main.rs` y el RGB del icono en `build.rs`.
+`-Lean` deja las fuentes del sistema (Segoe UI/Tahoma) en vez de las embebidas: reescribe `Cargo.toml` a `default = []` y el exe pesa más de 1 MB menos. `-Accent` elige el acento del kit y del icono entre `cobalt` (default), `emerald`, `amber`, `crimson`, `slate`, `violet` y `teal`: reescribe el enum `Win7Accent` en `src/main.rs` y el RGB del icono en `build.rs`.
 
 La plantilla trae `build.rs` (manifiesto, icono y `VS_VERSION_INFO`), `.cargo/config.toml`, los cuatro perfiles de Cargo y una app con barra borderless, KPIs, contador, filtro, lista, selector de tema y `StatusBar` al pie. El teclado ya viene cableado por `AppSpec::on_key`: `+`/`-` mueven el contador, `1`..`3` cambian el filtro y `Ctrl+D` el tema.
 
-Los scripts fijan `$env:CARGO_TARGET_DIR = <raiz>/target`. Ese caché es compartido: la primera compilación de Rune tarda minutos; las apps nuevas y las iteraciones reutilizan los artefactos y tardan segundos. `dev-win7.ps1` compila con el perfil `win7-fast` por defecto. Si querés hacerlo a mano, entrá a la carpeta de la app y corré `cargo build --profile win7-fast`.
+Los scripts fijan `$env:CARGO_TARGET_DIR = <raiz>/target`. Ese caché es compartido: la primera compilación de Rune tarda minutos; las apps nuevas y las iteraciones reutilizan los artefactos y tardan segundos. `dev-win7.ps1` compila con el perfil `win7-fast` por defecto. Si querés hacerlo a mano, entrá a la carpeta de la app y corré `cargo build --profile win7-fast`: el `.cargo/config.toml` de la app apunta `target-dir` a `<raiz>/target`, así que reutiliza el cache. `cargo test --manifest-path <app>/Cargo.toml` desde la raíz **no** lee ese config: compila en `<app>/target` desde cero.
 
 La auditoría se ejecuta desde la **raíz del repositorio**, porque `win7-audit` es un crate del workspace padre. Si compilás con `--target`, reemplazá la ruta por `target/<target>/release/mi-app-win7.exe`.
 
@@ -150,41 +150,21 @@ La barra es una región de arrastre: mueve la ventana, maximiza con doble clic y
 
 `Kit::win7(dark)` parte de `Kit::neutral`, sube el contraste del acento cobalto (WCAG AA sobre blanco), endurece los bordes para pantallas TN, deja una sola sombra compacta y fija la escala de 13 pt con radios 4/6/8. Los componentes que usa la plantilla son `Button`, `Switch`, `Badge`, `Checkbox`, `SegmentedControl`, `StatCard` y `StatusBar`.
 
-El acento no está escrito a mano: `kit(dark)` resuelve la luminosidad OKLCH con la misma regla del preset (5.2:1 con la tinta del modo claro y 4.6:1 con la del oscuro) y escribe los cinco tokens del acento (`bg_accent`, `text_accent`, `icon_accent`, `border_focus`, `border_active`). Por eso `-Accent` puede cambiar de esquema sin romper ningún contraste:
+El acento no está escrito a mano: `Kit::win7_with_accent(dark, accent)` resuelve la luminosidad OKLCH con la misma regla del preset (5.2:1 con la tinta del modo claro y 4.6:1 con la del oscuro) y escribe los cinco tokens del acento (`bg_accent`, `text_accent`, `icon_accent`, `border_focus`, `border_active`). Por eso `-Accent` puede cambiar de esquema sin romper ningún contraste:
 
 ```rust
-/// Acento del kit: hue y chroma OKLCH. new-win7-app.ps1 -Accent reescribe estas dos líneas.
-const ACCENT_HUE: f32 = 256.0; // cobalt
-const ACCENT_CHROMA: f32 = 0.172;
+use rune_kit::{Kit, Win7Accent};
+
+/// Acento del kit: `cobalt`, `emerald`, `amber`, `crimson`, `slate`, `violet` o `teal`.
+/// new-win7-app.ps1 -Accent reescribe esta línea.
+const ACCENT: Win7Accent = Win7Accent::Cobalt;
 
 fn kit(dark: bool) -> Kit {
-    let mut k = Kit::win7(dark);
-    let ink = k.c.text_contrast;                 // la tinta que el acento debe cargar
-    let target = if dark { 4.6 } else { 5.2 };   // WCAG AA con margen
-    // bisección de 40 pasos sobre la luminosidad (igual que rune-kit::win7)
-    // ...
-    let accent = oklch(l, ACCENT_CHROMA, ACCENT_HUE);
-    k.c.bg_accent = accent;
-    k.c.text_accent = accent;
-    k.c.icon_accent = accent;
-    k.c.border_focus = accent;
-    k.c.border_active = accent;
-    k
+    Kit::win7_with_accent(dark, ACCENT)
 }
 ```
 
-### 2.10 Flujo declarativo: estado, vista y teclado
-
-Cada pantalla es una función de `&State` a `El`: sin `RefCell`, sin `clone` del estado y sin listeners sueltos. Los builders de `rune-kit` terminan en `.build(&kit)`, los handlers se declaran en el builder (`.on_press`, `.on_toggle`, `.on_pick`) y el runtime los enruta al estado.
-
-| Pieza | Dónde vive | Qué hace |
-| :--- | :--- | :--- |
-| `State` | `src/main.rs` | Todo lo que la pantalla muestra; `Default` arma el estado inicial. |
-| `fn view(&State, &mut Cx<State>) -> El` | `src/main.rs` | Árbol declarativo completo de un frame. |
-| `AppSpec::on_key` | `src/main.rs` | Atajos globales: `+`/`-`, `1`..`3`, `Ctrl+D`, `Escape`. |
-| `App::new(spec).run()` | `fn main` | Ventana borderless, perfil de render y `--snap`/`--tree`. |
-
-Cada elemento accesible lleva `.key("...")`: los tests lo usan con `Runtime::presented`, y `--tree`/`--crop` lo usan desde la línea de comandos.
+`Win7Accent::ALL` lista los siete esquemas; cada uno aporta su hue y su chroma, y el preset resuelve la luminosidad por modo. `Kit::win7(dark)` es el atajo de `Win7Accent::Cobalt`.
 
 ### 2.9 `StatCard` y `StatusBar`
 
@@ -218,6 +198,19 @@ let bar = StatusBar::new()
 ```
 
 El preset `dashboard` muestra tres `StatCard` en una fila y un `StatusBar` al pie; `starter` usa dos `StatCard` y `crud` y `settings` solo `StatusBar`.
+
+### 2.10 Flujo declarativo: estado, vista y teclado
+
+Cada pantalla es una función de `&State` a `El`: sin `RefCell`, sin `clone` del estado y sin listeners sueltos. Los builders de `rune-kit` terminan en `.build(&kit)`, los handlers se declaran en el builder (`.on_press`, `.on_toggle`, `.on_pick`) y el runtime los enruta al estado.
+
+| Pieza | Dónde vive | Qué hace |
+| :--- | :--- | :--- |
+| `State` | `src/main.rs` | Todo lo que la pantalla muestra; `Default` arma el estado inicial. |
+| `fn view(&State, &mut Cx<State>) -> El` | `src/main.rs` | Árbol declarativo completo de un frame. |
+| `AppSpec::on_key` | `src/main.rs` | Atajos globales: `+`/`-`, `1`..`3`, `Ctrl+D`, `Escape`. |
+| `App::new(spec).run()` | `fn main` | Ventana borderless, perfil de render y `--snap`/`--tree`. |
+
+Cada elemento accesible lleva `.key("...")`: los tests lo usan con `Runtime::presented`, y `--tree`/`--crop` lo usan desde la línea de comandos.
 
 ---
 
@@ -433,7 +426,7 @@ Equipos objetivo: Core 2 Duo / Pentium / Celeron, 2 GB RAM, Intel GMA / HD 2000-
 7. **Probá con Aero desactivado y por RDP.** El presentador GDI no depende de DWM, pero el manifiesto DPI sí cambia el tamaño de fuentes en sesiones RDP. Si hay diferencias, probá `.dpi_aware(false)` en `build.rs`.
 8. **Medí con `--snap` antes de abrir la ventana.** Renderiza offscreen sin GPU y sin ventana; es la forma más barata de comparar cambios visuales.
 9. **Mantené el `.exe` pequeño.** `panic = "abort"`, `strip = "symbols"` y el perfil `win7-size` ayudan. Revisá el tamaño que imprime `win7-audit` en cada release.
-10. **Usá el flujo de scripts.** `new-win7-app.ps1` → `dev-win7.ps1 -Snap` → `ship-win7.ps1`. Todos comparten `target`, así que el coste de Rune se paga una sola vez. `dev-win7.ps1 -Vm -Watch` cierra el ciclo editar → ver en Windows 7 sin comandos manuales.
+10. **Usá el flujo de scripts.** `new-win7-app.ps1` → `dev-win7.ps1 -Snap snap\x.png` → `ship-win7.ps1 -Zip`. Todos comparten `target`, así que el coste de Rune se paga una sola vez. `dev-win7.ps1 -Vm -Watch` cierra el ciclo editar → ver en Windows 7 sin comandos manuales.
 
 ---
 
@@ -487,7 +480,7 @@ Flujo recomendado para un agente:
 2. Editar `src/main.rs`.
 3. `--snap despues.png` → comparar.
 4. `--tree arbol.json` → verificar roles, nombres y estados (accesibilidad).
-5. `--script` con taps sobre `inc`, `all`, `retro` → verificar interacciones.
+5. `--script` con taps sobre `inc`, `filter-todas` y `segment2` (perfil Retro) → verificar interacciones.
 6. Compilar para Win7 y pasar `win7-audit --require-manifest` antes de entregar.
 
 `--scene NAME` solo funciona si `AppSpec::scenes` declara esa escena; la plantilla no define escenas, pero podés agregalas con `AppSpec::<State> { scenes: &[("on", |s| ...)], ..AppSpec::new(...) }`.

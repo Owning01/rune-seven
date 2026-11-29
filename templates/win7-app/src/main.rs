@@ -15,18 +15,18 @@
 //! ```
 
 use rune::{
-    App, AppSpec, Cx, El, Key, KeyEvent, PerfProfile, Tx, WindowOptions, col, oklch, row, text,
+    App, AppSpec, Cx, El, Key, KeyEvent, PerfProfile, Tx, WindowOptions, col, row, text,
 };
 use rune_kit::{
     Badge, BadgeVariant, Button, ButtonVariant, Checkbox, ControlSize, Kit, SegmentedControl,
-    StatCard, StatusBar, Switch, WindowTitlebar,
+    StatCard, StatusBar, Switch, Win7Accent, WindowTitlebar,
 };
 
 const WINDOW: (f32, f32) = (720.0, 520.0);
 
-/// Acento del kit: hue y chroma OKLCH. `new-win7-app.ps1 -Accent` reescribe estas dos líneas.
-const ACCENT_HUE: f32 = 256.0; // cobalt
-const ACCENT_CHROMA: f32 = 0.172;
+/// Acento del kit: `cobalt`, `emerald`, `amber`, `crimson`, `slate`, `violet` o `teal`.
+/// `new-win7-app.ps1 -Accent` reescribe esta línea.
+const ACCENT: Win7Accent = Win7Accent::Cobalt;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 enum Filter {
@@ -124,36 +124,11 @@ impl State {
     }
 }
 
-/// `Kit::win7` con el acento de `ACCENT_HUE` y `ACCENT_CHROMA`.
-///
-/// La luminosidad OKLCH no se escribe a mano: se resuelve con la misma regla del preset
-/// (WCAG AA, 5.2:1 con la tinta del modo claro y 4.6:1 con la del oscuro). Cambiar de acento
-/// nunca rompe el contraste de un botón, un switch, un foco ni un enlace.
+/// `Kit::win7` con el acento de `ACCENT`: hue y chroma del esquema, luminosidad OKLCH
+/// calibrada a WCAG AA por modo (5.2:1 con la tinta del modo claro y 4.6:1 con la del oscuro),
+/// así que cambiar de acento nunca rompe el contraste de un botón, un switch, un foco ni un enlace.
 fn kit(dark: bool) -> Kit {
-    let mut k = Kit::win7(dark);
-    let ink = k.c.text_contrast;
-    let target = if dark { 4.6 } else { 5.2 };
-    let passes = |l: f32| {
-        let sampled = oklch(l, ACCENT_CHROMA, ACCENT_HUE).luminance();
-        let (a, b) = (ink.luminance(), sampled);
-        (a.max(b) + 0.05) / (a.min(b) + 0.05) >= target
-    };
-    // Claro: la luminosidad más alta que todavía pasa. Oscuro: la más baja que pasa.
-    let (mut lo, mut hi) = if dark { (0.30_f32, 0.98_f32) } else { (0.10_f32, 0.95_f32) };
-    for _ in 0..40 {
-        let mid = (lo + hi) * 0.5;
-        match (dark, passes(mid)) {
-            (true, true) | (false, false) => hi = mid,
-            (true, false) | (false, true) => lo = mid,
-        }
-    }
-    let accent = oklch(if dark { hi } else { lo }, ACCENT_CHROMA, ACCENT_HUE);
-    k.c.bg_accent = accent;
-    k.c.text_accent = accent;
-    k.c.icon_accent = accent;
-    k.c.border_focus = accent;
-    k.c.border_active = accent;
-    k
+    Kit::win7_with_accent(dark, ACCENT)
 }
 
 /// Atajos de la ventana. `AppSpec::on_key` los recibe cuando ningún control tomó la tecla.
@@ -349,13 +324,17 @@ mod tests {
         rt
     }
 
+    /// Un clic completo. Avanza 12 frames de 16 ms para que el handler corra, el layout
+    /// se asiente y lo que acaba de montarse (que entra desde opacidad 0) ya sea clickeable.
     fn tap(rt: &mut Runtime<State>, key: &str) {
         let [x, y, w, h] = rt.presented(key).unwrap_or_else(|| panic!("sin elemento {key}")).0;
         let (cx, cy) = (x + w / 2.0, y + h / 2.0);
         rt.pointer_move(cx, cy);
         rt.pointer_down(cx, cy);
         rt.pointer_up(cx, cy);
-        rt.frame(0.0);
+        for _ in 0..12 {
+            rt.frame(1.0 / 60.0);
+        }
     }
 
     fn press(rt: &mut Runtime<State>, key: Key, mods: Mods) {
@@ -395,8 +374,9 @@ mod tests {
         tap(&mut rt, "filter-hechas");
         assert_eq!(rt.state.filter, Filter::Hechas);
         // Solo la tarea hecha queda montada: sus claves son las del índice original.
-        assert!(rt.presented("toggle-0").is_some());
-        assert!(rt.presented("toggle-1").is_none());
+        // find() ignora los elementos que están saliendo; presented() todavía los ve.
+        assert!(rt.find("toggle-0").is_some());
+        assert!(rt.find("toggle-1").is_none());
 
         let was_done = rt.state.tasks[0].done;
         tap(&mut rt, "toggle-0");

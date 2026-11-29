@@ -92,6 +92,18 @@ function Invoke-Native([string]$exe, [string[]]$arguments) {
     }
 }
 
+# Lee una propiedad del JSON sin romper con StrictMode cuando la clave falta.
+function Get-Field($object, [string]$name, $fallback) {
+    if ($null -eq $object) {
+        return $fallback
+    }
+    $property = $object.PSObject.Properties[$name]
+    if ($null -eq $property) {
+        return $fallback
+    }
+    return $property.Value
+}
+
 # Igual que Invoke-Native, pero captura stdout (win7-audit --json) y el codigo real.
 function Invoke-NativeCapture([string]$exe, [string[]]$arguments) {
     $previous = $ErrorActionPreference
@@ -173,19 +185,24 @@ $sizeReport = $null
 $summary = @()
 try {
     $report = $auditResult.Output | ConvertFrom-Json
-    $mb = [math]::Round([double]$report.size_bytes / 1MB, 2)
-    $summary += ("Archivo:    {0}" -f (Split-Path -Leaf $exePath))
-    $summary += ("Arquitectura: {0}   Version OS: {1}   Subsistema: {2}" -f $report.architecture, $report.os_version, $report.subsystem)
-    $summary += ("Tamano:     {0} bytes ({1} MB)" -f $report.size_bytes, $mb)
-    $summary += ("Manifiesto: {0}   Icono: {1}   Version: {2}" -f $report.manifest.present, $report.icon.present, $report.version_info.present)
-    $summary += ("Importa {0} DLLs; sin errores bloqueantes: {1}; advertencias: {2}" -f $report.imports.Count, ($report.errors.Count -eq 0), $report.warnings.Count)
-    $summary += ("Veredicto:  {0}" -f $report.verdict)
-    if ($report.sections -and $report.sections.Count -gt 0) {
+    $bytes = [double](Get-Field $report 'size_bytes' 0)
+    $mb = [math]::Round($bytes / 1MB, 2)
+    $errors = @(Get-Field $report 'errors' @())
+    $warnings = @(Get-Field $report 'warnings' @())
+    $imports = @(Get-Field $report 'imports' @())
+    $sections = @(Get-Field $report 'sections' @())
+
+    $summary += ("Archivo:      {0}" -f (Split-Path -Leaf $exePath))
+    $summary += ("Arquitectura: {0}   Version OS: {1}   Subsistema: {2}" -f (Get-Field $report 'architecture' '?'), (Get-Field $report 'os_version' '?'), (Get-Field $report 'subsystem' '?'))
+    $summary += ("Tamano:       {0} bytes ({1} MB)" -f $bytes, $mb)
+    $summary += ("Auditoria:    {0} errores, {1} advertencias, {2} DLLs importadas" -f $errors.Count, $warnings.Count, $imports.Count)
+    $summary += ("Manifiesto:   {0} (--require-manifest)" -f (Get-Field $report 'verdict' 'PASS'))
+    if ($sections.Count -gt 0) {
         $summary += ''
         $summary += 'Secciones PE:'
-        $sorted = $report.sections | Sort-Object -Property raw_size -Descending
+        $sorted = $sections | Sort-Object -Property raw_size -Descending
         foreach ($section in $sorted) {
-            $summary += ("  {0,-10} {1,10:N0} bytes  {2,5:N1} %" -f $section.name, $section.raw_size, $section.percent)
+            $summary += ("  {0,-10} {1,10} bytes  {2,5} %" -f $section.name, $section.raw_size, $section.percent)
         }
         $sizeReport = ($summary -join [Environment]::NewLine) + [Environment]::NewLine
     }

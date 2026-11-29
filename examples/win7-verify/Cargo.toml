@@ -8,6 +8,7 @@ publish = false
 [dependencies]
 rune = { path = "../../crates/rune", default-features = false, features = ["win7-lean", "embedded-fonts"] }
 rune-kit = { path = "../../crates/rune-kit" }
+rune-motion = { path = "../../crates/rune-motion" }
 
 [build-dependencies]
 rune-win7-build = { path = "../../crates/rune-win7-build" }

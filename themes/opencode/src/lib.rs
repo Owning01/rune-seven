@@ -12,8 +12,9 @@ pub mod provider_icons;
 
 use std::sync::OnceLock;
 
-use rune::{Color, TextStyle, Theme};
-use rune_kit::{Elevation, Glyphs, Kit, Motion, Palette, Radius, StateColors, Type, css, glyphs};
+use rune::{Color, Theme};
+use rune_kit::typography::{BASE, RATIO, type_scale};
+use rune_kit::{Elevation, Glyphs, Kit, Motion, Palette, Radius, StateColors, css, glyphs};
 use serde_json::Value;
 
 /// The theme as data: palette, light and dark tokens, computed shadows and numbers.
@@ -66,8 +67,8 @@ fn raw_theme(dark: bool) -> &'static Theme {
     static DARK: OnceLock<Theme> = OnceLock::new();
     static LIGHT: OnceLock<Theme> = OnceLock::new();
     let load = || {
-        let mut v: Value = serde_json::from_str(THEME).expect("theme.json");
-        v.as_object_mut().expect("theme object").remove("blend");
+        let mut v: Value = serde_json::from_str(THEME).unwrap_or_else(|e| panic!("{e}"));
+        v.as_object_mut().unwrap_or_else(|| panic!("theme.json is not an object")).remove("blend");
         Theme::from_json(&v.to_string(), dark).unwrap_or_else(|e| panic!("{e}"))
     };
     if dark { DARK.get_or_init(load) } else { LIGHT.get_or_init(load) }
@@ -81,11 +82,6 @@ pub fn kit(dark: bool) -> &'static Kit {
     static KITS: [[OnceLock<Kit>; 2]; 2] = [const { [const { OnceLock::new() }; 2] }; 2];
     let srgb = rune::theme::blends_srgb();
     KITS[dark as usize][srgb as usize].get_or_init(|| rune::theme::with_blend(srgb, || build(dark)))
-}
-
-/// Inter at a variable weight with the kit's tracking (`-0.04px` at 13, `0.05px` at 11).
-const fn inter(size: f32, weight: f32, line: f32, tracking: f32) -> TextStyle {
-    TextStyle::new(size, weight).lh(line).tracking(tracking)
 }
 
 pub const GLYPHS: Glyphs = Glyphs {
@@ -111,7 +107,7 @@ fn build(dark: bool) -> Kit {
     };
     let blend = v("background-bg-base");
     let solve = |x: Color| rune::theme::for_blend(x, blend);
-    let data: Value = serde_json::from_str(THEME).expect("theme.json");
+    let data: Value = serde_json::from_str(THEME).unwrap_or_else(|e| panic!("{e}"));
     let mode = if dark { "dark" } else { "light" };
     let sh = |n: &str| {
         let src = data["shadows"][mode][n].as_str().unwrap_or_else(|| panic!("theme.json has no {mode} shadow {n:?}"));
@@ -207,21 +203,9 @@ fn build(dark: bool) -> Kit {
             solve,
         ),
     };
-    // `line-height-large` is 150%; the older text styles derive their line from it.
-    let ty = Type {
-        ui: inter(13.0, 440.0, 20.0, -0.04),
-        ui_medium: inter(13.0, 530.0, 20.0, -0.04),
-        ui_compact: inter(13.0, 440.0, 16.0, -0.04),
-        small: inter(11.0, 440.0, 12.0, 0.05),
-        small_medium: inter(11.0, 530.0, 12.0, 0.05),
-        body: inter(14.0, 400.0, 21.0, 0.0),
-        body_medium: inter(14.0, 500.0, 21.0, 0.0),
-        text_small: inter(13.0, 400.0, 19.5, 0.0),
-        text_small_medium: inter(13.0, 500.0, 19.5, 0.0),
-        text_xsmall: inter(12.0, 400.0, 18.0, 0.0),
-        text_xsmall_medium: inter(12.0, 500.0, 18.0, 0.0),
-        mono: TextStyle::new(12.0, 400.0).mono().lh(18.0),
-    };
+    // The theme's `font-size-base` is 14, the kit's own body: one scale generates the thirteen
+    // text tokens from it, so every line lands on a whole point of the 96 DPI grid.
+    let ty = type_scale(BASE, RATIO);
     Kit {
         dark,
         c: palette,
@@ -254,6 +238,32 @@ mod tests {
         }
         assert!(named("not-a-provider").is_none());
         assert_eq!(FALLBACK.name, "synthetic");
+    }
+
+    #[test]
+    fn every_text_token_sits_on_a_whole_point_line() {
+        for dark in [false, true] {
+            let ty = super::kit(dark).ty;
+            for (name, style) in [
+                ("ui", ty.ui),
+                ("ui_medium", ty.ui_medium),
+                ("ui_compact", ty.ui_compact),
+                ("small", ty.small),
+                ("small_medium", ty.small_medium),
+                ("body", ty.body),
+                ("body_medium", ty.body_medium),
+                ("text_small", ty.text_small),
+                ("text_small_medium", ty.text_small_medium),
+                ("text_xsmall", ty.text_xsmall),
+                ("text_xsmall_medium", ty.text_xsmall_medium),
+                ("mono", ty.mono),
+            ] {
+                let line = style.line_px();
+                assert_eq!(line, line.round(), "{name}: a {line}-point line lands between rows");
+                assert!(line >= style.size, "{name}: a {line}-point line clears its {} size", style.size);
+            }
+            assert_eq!(ty.mono.family, rune::Family::Mono, "code keeps the mono family");
+        }
     }
 
     #[test]

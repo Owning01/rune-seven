@@ -1078,7 +1078,24 @@ impl El {
         self.focus.ring_off = false;
         self
     }
-    /// No focus ring: not the default one, and not one set with [`El::focus_ring`]. A control
+    /// A ring on this element's own box while it, or a descendant it contains, has focus. A
+    /// composite control — a field whose editor takes the focus, a segmented control — draws
+    /// one ring around its frame with this instead of a smaller one on the focused part.
+    ///
+    /// It shows for focus from the keyboard and from the pointer (CSS `:focus-within`). One
+    /// ring paints: a [`El::focus_ring`] on the focused element or on a visual child of it, or
+    /// a `focus_ring_within` on a closer ancestor, replaces this one. A focused descendant
+    /// laid out outside this element's box — an anchored popover, a flight — draws no ring
+    /// here, rather than a deformed one around a child that sits elsewhere.
+    ///
+    /// [`El::no_focus_ring`] on the focused control stops it too.
+    pub fn focus_ring_within(mut self, width: f32, offset: f32, color: Color) -> Self {
+        self.focus.ring_within = Some(Outline { width, offset, color });
+        self.focus.ring_off = false;
+        self
+    }
+    /// No focus ring: not the default one, not one set with [`El::focus_ring`], and not one a
+    /// [`El::focus_ring_within`] box would draw for this control. A control
     /// that shows focus its own way (a fill, an outline it animates) sets it on itself or on
     /// the child that would draw the ring.
     ///
@@ -1090,6 +1107,7 @@ impl El {
     /// highlight or selection shows focus.
     pub fn no_focus_ring(mut self) -> Self {
         self.focus.ring = None;
+        self.focus.ring_within = None;
         self.focus.ring_off = true;
         self
     }

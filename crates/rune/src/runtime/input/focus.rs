@@ -137,18 +137,60 @@ impl<S: 'static> Runtime<S> {
     pub(super) fn highlight_visible(&self, i: usize) -> bool {
         (self.keyboard_focus || self.hover_focus) && self.focused.as_deref() == Some(&self.nodes[i].path)
     }
-    pub(super) fn focus_ring_visible(&self, mut i: usize) -> bool {
-        if !self.keyboard_focus { return false; }
+    /// Whether `i` is the focused element or a visual descendant of it: the surface a
+    /// `focus_ring` set on the control covers. A nested focusable owns its ring, never
+    /// inherits another control's focus.
+    fn on_focus_surface(&self, mut i: usize) -> bool {
+        let Some(focused) = self.focused.as_deref() else { return false };
         loop {
-            if self.focused.as_deref() == Some(&self.nodes[i].path) { return true; }
-            // A nested focusable owns its ring, never inherit another control's focus.
+            if focused == self.nodes[i].path { return true; }
             if self.nodes[i].focus.enabled { return false; }
             let Some(p) = self.nodes[i].parent else { return false };
             i = p;
         }
     }
+    /// Whether `i`'s [`El::focus_ring`](crate::El::focus_ring) paints: keyboard focus only, as
+    /// CSS `:focus-visible`.
+    pub(super) fn focus_ring_visible(&self, i: usize) -> bool {
+        self.keyboard_focus && self.on_focus_surface(i)
+    }
+    /// The element that paints a ring around itself for the focused node inside it:
+    /// [`El::focus_ring_within`](crate::El::focus_ring_within) on the focused element or on its
+    /// nearest ancestor. `None` when a nearer ring paints, when the focused control opts out
+    /// with `no_focus_ring`, or when that box does not hold the focused node (an anchored
+    /// popover must not bend its ring).
+    pub(super) fn focus_ring_within_owner(&self) -> Option<usize> {
+        let f = self.focused_index()?;
+        // A ring on the focused control or a visual child of it replaces the box's ring, and
+        // `no_focus_ring` there stops it for any input source. Such a ring paints from the
+        // keyboard only, so a pointer focus leaves the box's ring to show.
+        let nearer = self.nodes.iter().enumerate().any(|(j, m)| {
+            (m.focus.ring_off || (self.keyboard_focus && m.focus.ring.is_some())) && self.on_focus_surface(j)
+        });
+        if nearer { return None; }
+        let mut i = f;
+        loop {
+            let n = &self.nodes[i];
+            if n.focus.ring_within.is_some() {
+                return self.ring_within_contains(i, f).then_some(i);
+            }
+            i = n.parent?;
+        }
+    }
+    /// Whether `i`'s box holds `f`'s: both layout rects are in root space. A descendant placed
+    /// outside it (an anchored overlay) leaves the box's ring unpainted.
+    fn ring_within_contains(&self, i: usize, f: usize) -> bool {
+        let (outer, inner) = (self.nodes[i].target, self.nodes[f].target);
+        // Sub-pixel slack between a layout rect and the box it fills.
+        const SLACK: f32 = 0.5;
+        outer[2] - outer[0] > 0.0 && outer[3] - outer[1] > 0.0
+            && inner[0] >= outer[0] - SLACK && inner[1] >= outer[1] - SLACK
+            && inner[2] <= outer[2] + SLACK && inner[3] <= outer[3] + SLACK
+    }
     /// The focused element that draws the default ring, if any (see `El::no_focus_ring`).
-    pub(super) fn default_ring_owner(&self) -> Option<usize> {
+    /// `within` is this frame's `focus_ring_within` owner, already resolved: it replaces the
+    /// default ring, so only one paints.
+    pub(super) fn default_ring_owner(&self, within: Option<usize>) -> Option<usize> {
         if !self.keyboard_focus { return None; }
         let i = self.focused_index()?;
         let n = &self.nodes[i];
@@ -157,6 +199,7 @@ impl<S: 'static> Runtime<S> {
         if self.group(i).is_some_and(|g| LIST_ROLES.contains(&self.nodes[g].role) || VERTICAL_ROLES.contains(&self.nodes[g].role)) {
             return None;
         }
+        if within.is_some() { return None; }
         let own = self.nodes.iter().enumerate()
             .any(|(j, m)| (m.focus.ring.is_some() || m.focus.ring_off) && self.focus_ring_visible(j));
         (!own).then_some(i)
@@ -1005,6 +1048,102 @@ mod tests {
         assert!(rings(&rt).is_empty(), "the caret shows a field's focus");
         tab_to(&mut rt, "item");
         assert!(rings(&rt).is_empty(), "a menu item's highlight shows its focus");
+    }
+
+    fn rings<S: 'static>(rt: &Runtime<S>) -> Vec<([f32; 4], [f32; 4])> {
+        rt.instances.iter().filter(|i| i.fill == [0.0; 4] && i.border[3] > 0.0 && i.params[1] == KIND_RECT)
+            .map(|i| (i.rect, i.border)).collect()
+    }
+    fn ring_box(_: &(), _: &mut Cx<()>) -> El {
+        col().size(200.0, 200.0).padding(10.0).gap(10.0)
+            .child(col().key("box").size(100.0, 30.0).radius(4.0)
+                .focus_ring_within(2.0, 1.0, crate::Color::BLACK)
+                .child(el().key("inner").size(40.0, 20.0).focusable(true)))
+            .child(el().key("other").size(40.0, 20.0).focusable(true)
+                .focus_ring(2.0, 1.0, crate::Color::WHITE))
+    }
+
+    #[test]
+    fn a_box_paints_one_ring_for_the_focused_child_inside_it() {
+        let mut rt = Runtime::new((), ring_box, (200.0, 200.0), Env::new(true, 1.0));
+        rt.set_tab_visits_controls(true);
+        rt.frame(0.0);
+        assert!(rings(&rt).is_empty(), "nothing focused, no ring");
+        press(&mut rt, Key::Tab);
+        assert_eq!(focused(&rt), "inner");
+        assert_eq!(rings(&rt), [([7.0, 7.0, 106.0, 36.0], crate::Color::BLACK.premul(1.0))],
+            "one ring, around the box that contains the focused child");
+        press(&mut rt, Key::Tab);
+        assert_eq!(focused(&rt), "other");
+        assert_eq!(rings(&rt), [([7.0, 47.0, 46.0, 26.0], crate::Color::WHITE.premul(1.0))],
+            "a sibling's focus paints its own ring where it sits, not the box's");
+    }
+
+    #[test]
+    fn a_pointer_focused_child_shows_the_box_ring() {
+        let mut rt = Runtime::new((), ring_box, (200.0, 200.0), Env::new(true, 1.0));
+        rt.frame(0.0);
+        rt.pointer_down(20.0, 20.0); rt.pointer_up(20.0, 20.0); rt.frame(0.0);
+        assert_eq!(focused(&rt), "inner");
+        assert_eq!(rings(&rt), [([7.0, 7.0, 106.0, 36.0], crate::Color::BLACK.premul(1.0))],
+            "a click into the child shows the box's ring too");
+    }
+
+    #[test]
+    fn a_box_rings_for_the_editor_of_a_field_it_holds() {
+        fn view(s: &crate::TextEdit, _: &mut Cx<crate::TextEdit>) -> El {
+            col().size(240.0, 120.0).padding(10.0)
+                .child(col().key("box").size(200.0, 30.0)
+                    .focus_ring_within(2.0, 1.0, crate::Color::BLACK)
+                    .child(crate::text_input(s, crate::TextStyle::new(14.0, 400.0))
+                        .key("field").size(180.0, 20.0).on_edit(|s: &mut crate::TextEdit| s)))
+        }
+        let mut rt = Runtime::new(crate::TextEdit::new(""), view, (240.0, 120.0), Env::new(true, 1.0));
+        rt.frame(0.0);
+        rt.pointer_down(20.0, 20.0); rt.pointer_up(20.0, 20.0); rt.frame(0.0);
+        assert_eq!(focused(&rt), "field");
+        assert_eq!(rings(&rt), [([7.0, 7.0, 206.0, 36.0], crate::Color::BLACK.premul(1.0))],
+            "the field's box rings on a click into its editor");
+    }
+
+    #[test]
+    fn a_nearer_ring_replaces_the_boxes_ring() {
+        fn view(_: &(), _: &mut Cx<()>) -> El {
+            col().size(200.0, 100.0).padding(10.0)
+                .child(col().key("box").size(100.0, 30.0)
+                    .focus_ring_within(2.0, 1.0, crate::Color::BLACK)
+                    .child(el().key("inner").size(40.0, 20.0).focusable(true)
+                        .focus_ring(2.0, 1.0, crate::Color { r: 1.0, g: 0.0, b: 0.0, a: 1.0 })))
+        }
+        let mut rt = Runtime::new((), view, (200.0, 100.0), Env::new(true, 1.0));
+        rt.set_tab_visits_controls(true);
+        rt.frame(0.0);
+        press(&mut rt, Key::Tab);
+        assert_eq!(focused(&rt), "inner");
+        let red = crate::Color { r: 1.0, g: 0.0, b: 0.0, a: 1.0 };
+        assert_eq!(rings(&rt), [([7.0, 7.0, 46.0, 26.0], red.premul(1.0))],
+            "the child's own ring paints, not the box's: one ring");
+    }
+
+    #[test]
+    fn a_focused_descendant_laid_out_outside_the_box_paints_no_ring() {
+        fn view(_: &(), _: &mut Cx<()>) -> El {
+            col().size(400.0, 200.0).padding(10.0)
+                .child(col().key("box").size(100.0, 60.0)
+                    .focus_ring_within(2.0, 1.0, crate::Color::BLACK)
+                    .child(el().key("trigger").absolute(80.0, 10.0).size(20.0, 20.0))
+                    .child(el().key("popover").size(80.0, 40.0).focusable(true)
+                        .anchored("trigger", crate::Side::Right, crate::Align::Start, 8.0)))
+        }
+        let mut rt = Runtime::new((), view, (400.0, 200.0), Env::new(true, 1.0));
+        rt.set_tab_visits_controls(true);
+        rt.frame(0.0);
+        press(&mut rt, Key::Tab);
+        assert_eq!(focused(&rt), "popover");
+        let painted = rings(&rt);
+        assert_eq!(painted.len(), 1, "only the popover's own default ring");
+        assert_eq!(painted[0].1, crate::SystemAccent::DEFAULT.focus(true).premul(1.0),
+            "the popover sits outside the box, so the box paints none of its black ring");
     }
 
     #[test]

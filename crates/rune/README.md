@@ -202,8 +202,9 @@ Rune's core crate: views, layout, animation, rendering, text and the native shel
   for roles `menu`, `listbox`, `list` and `tree`; Left/Right too for other groups such as
   segments and tabs; `list`, `tree` and `grid` stop at their ends while menus and segments wrap), `.focus_follows()` to press each item it
   reaches, `.focus_selected(on)` for a group's initial Tab stop, `.focus_ring(width, offset,
-  color)` for keyboard-only rings, and `.focus_highlight(color)` for a menu row's shared pointer
-  and keyboard highlight. Enter/Space
+  color)` for keyboard-only rings, `.focus_ring_within(width, offset, color)` for a composite
+  control's ring around the focused descendant inside its box, and `.focus_highlight(color)` for
+  a menu row's shared pointer and keyboard highlight. Enter/Space
   activates non-text controls. `.modal(click_outside, close)` traps Tab, handles Escape, makes the
   background inert and restores the opener. Nested modals restore in stack order. Inspector tree
   flags (`focusable`, `focused`, `focusVisible`, `inert`) are the future platform AX hook.

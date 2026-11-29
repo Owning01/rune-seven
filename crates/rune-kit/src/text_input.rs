@@ -69,9 +69,11 @@ fn shell(k: &Kit, e: El, sheen: [f32; 2], state: State, invalid: bool, focused: 
     if invalid {
         e = e.outline(1.0, 0.0, danger);
     } else if focused || state == State::Focus {
-        // One point on the box's own edge: the padding keeps it clear of the glyphs, so focus
-        // never sits on top of the value.
-        e = e.outline(1.0, 0.0, c.border_focus);
+        // The editor inside takes the focus, so the box rings around it: a two point ring one
+        // point outside the frame, drawn only while the box or its editor is focused. The one
+        // point outline stays underneath for a gallery's forced \`State::Focus\`, where no
+        // element actually holds focus and the ring would not paint.
+        e = e.focus_ring_within(2.0, 1.0, c.border_focus).outline(1.0, 0.0, c.border_focus);
     } else {
         e = shadows(k, e, &k.elevation.button_neutral);
         if state == State::Rest {

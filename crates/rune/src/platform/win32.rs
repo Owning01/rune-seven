@@ -17,6 +17,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 mod cloak;
 mod dpi_drag;
 mod frame_hit;
+mod packet_text;
 mod pointer;
 
 pub(crate) use cloak::Cloak;
@@ -24,6 +25,9 @@ pub(crate) use dpi_drag::follow_suggested_rect;
 pub(crate) use frame_hit::{
     configure_styles as configure_borderless_styles, install as install_frame_hit, remove as remove_frame_hit,
     show_system_menu,
+};
+pub(crate) use packet_text::{
+    install as install_packet_text, remove as remove_packet_text, take_pending as take_packet_text,
 };
 
 fn hwnd(window: &winit::window::Window) -> Option<HWND> {

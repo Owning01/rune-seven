@@ -823,6 +823,11 @@ impl<S: 'static> Host<S> {
             self.options.transparent,
             window.scale_factor() as f32,
         );
+        // Text that arrives as a bare WM_CHAR — SendInput with KEYEVENTF_UNICODE, the on-screen
+        // keyboard, speech — has no key behind it for winit to read, so the window takes it from
+        // its first frame on. Idempotent; Win::drop removes it.
+        #[cfg(target_os = "windows")]
+        crate::platform::win32::install_packet_text(&window);
         #[cfg(target_os = "windows")]
         let cloak = crate::platform::win32::Cloak::default();
         #[cfg(target_os = "windows")]

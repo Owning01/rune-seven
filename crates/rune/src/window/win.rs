@@ -74,6 +74,8 @@ impl Drop for Win {
     fn drop(&mut self) {
         #[cfg(target_os = "windows")]
         crate::platform::win32::remove_frame_hit(&self.window);
+        #[cfg(target_os = "windows")]
+        crate::platform::win32::remove_packet_text(&self.window);
     }
 }
 

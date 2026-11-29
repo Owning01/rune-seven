@@ -168,10 +168,29 @@ impl<S: 'static> Host<S> {
         }
     }
 
+    /// Hands the runtime the characters that arrived as a character message alone — no key down
+    /// behind them — the way an IME commit arrives, so focus, secure fields and the caret follow
+    /// that path's own rules. `WM_CHAR` from real typing never gets here: its scan code keeps the
+    /// message in winit's hands (`platform::win32::packet_text`).
+    #[cfg(target_os = "windows")]
+    fn packet_text(&mut self, redrawing: bool) {
+        let Some(text) = crate::platform::win32::take_packet_text() else { return };
+        self.rt.ime(Ime::Commit(text));
+        // A frame already running draws the text; any other event still owes the frame that shows it.
+        if !redrawing && let Some(w) = &self.win {
+            w.window.request_redraw();
+        }
+    }
+
     pub(super) fn handle_window_event(&mut self, event_loop: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
         if self.win.as_ref().is_none_or(|w| w.window.id() != id) {
             return;
         }
+        // A character with no key behind it has no event of its own: the window's subclass
+        // (`platform::win32::packet_text`, installed at creation) asks for the paint that lands
+        // here, and this drains it before the frame runs.
+        #[cfg(target_os = "windows")]
+        self.packet_text(matches!(event, WindowEvent::RedrawRequested));
         self.a11y_window_event(&event);
         if !matches!(event, WindowEvent::RedrawRequested) && let Some(w) = &mut self.win { w.quiet = false; }
         #[cfg(target_os = "macos")]

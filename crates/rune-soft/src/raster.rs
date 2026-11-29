@@ -4,7 +4,7 @@
 use crate::clip::{NO_CLIP, clip_alpha, clip_bounds, sd_rounded};
 use crate::lut::{
     SRGB_TO_LIN, STEM_CONTRAST_LUT, blend_linear_bgra, blend_over_bgra, blend_over_u32,
-    coverage_gamma_lut, encode_bgra_u32, encode_covered, stem_contrast,
+    coverage_gamma_lut, encode_covered_srgb, encode_solid, stem_contrast,
 };
 use crate::{DirtyRect, GlyphAtlasView, ImagePageView, PerfProfile, SoftInstance};
 
@@ -94,7 +94,9 @@ impl Target<'_> {
         let at = ly as usize * self.width as usize + lx as usize;
         let dst = self.pixels[at];
         let out = if srgb_blend {
-            let src = encode_covered(col, cov).to_le_bytes();
+            // Gamma frame: `col` is already premultiplied sRGB, so coverage
+            // scales the encoded channels and no transfer function runs.
+            let src = encode_covered_srgb(col, cov).to_le_bytes();
             blend_over_bgra(dst, src[0], src[1], src[2], src[3])
         } else {
             blend_linear_bgra(dst, scale_col(col, cov))
@@ -608,7 +610,7 @@ fn rect_fast_path(inst: &SoftInstance, t: &mut Target<'_>, b: (u32, u32, u32, u3
         return false;
     }
     let core = clip_core(inst, t, b);
-    let px = encode_bgra_u32(inst.fill);
+    let px = encode_solid(inst.fill, srgb_blend);
     let [x, y, w, h] = inst.rect;
     let half = [w * 0.5, h * 0.5];
     let center = [x + half[0], y + half[1]];
@@ -687,8 +689,8 @@ fn bordered_rect_fast_path(
     let core = clip_core(inst, t, b);
     let cx0 = core.0 as i32;
     let cx1 = core.2 as i32;
-    let inner = encode_bgra_u32(inst.fill);
-    let edge = encode_bgra_u32(inst.border);
+    let inner = encode_solid(inst.fill, srgb_blend);
+    let edge = encode_solid(inst.border, srgb_blend);
     let half = [inst.rect[2] * 0.5, inst.rect[3] * 0.5];
     let center = [inst.rect[0] + half[0], inst.rect[1] + half[1]];
     let stride = t.width as usize;
@@ -799,8 +801,8 @@ fn rounded_rect_fast_path(
     let r = radius as i32;
     let core = clip_core(inst, t, b);
     let cx = (core.0 as i32, core.2 as i32);
-    let inner = encode_bgra_u32(inst.fill);
-    let edge = encode_bgra_u32(inst.border);
+    let inner = encode_solid(inst.fill, srgb_blend);
+    let edge = encode_solid(inst.border, srgb_blend);
     let stride = t.width as usize;
     let ox = t.ox;
     let oy = t.oy;
@@ -905,7 +907,7 @@ fn gradient_fast_path(
             if s0 < s1 {
                 let row = ly as usize * stride;
                 if m[3] >= 1.0 {
-                    t.pixels[row + s0 as usize..row + s1 as usize].fill(encode_bgra_u32(m));
+                    t.pixels[row + s0 as usize..row + s1 as usize].fill(encode_solid(m, srgb_blend));
                 } else {
                     for lx in s0..s1 {
                         t.blend(lx, ly, m, 1.0, srgb_blend);
@@ -1000,7 +1002,7 @@ fn glyph_fast_path(
             t.pixels[at] = if srgb_blend {
                 let mut src = src_cache[byte as usize];
                 if src == 0 {
-                    src = encode_covered(fill, cov);
+                    src = encode_covered_srgb(fill, cov);
                     src_cache[byte as usize] = src;
                 }
                 blend_over_u32(dst, src)
@@ -1482,7 +1484,19 @@ fn backdrop_blur(
                 }
                 u32::from_le_bytes(out)
             };
-            let col = crate::lut::decode_bgra_u32(px);
+            // Gamma frames already hold encoded bytes, so they must not be
+            // decoded: the blend would encode them a second time.
+            let col = if srgb_blend {
+                let [b, g, r, a] = px.to_le_bytes();
+                [
+                    f32::from(r) * (1.0 / 255.0),
+                    f32::from(g) * (1.0 / 255.0),
+                    f32::from(b) * (1.0 / 255.0),
+                    f32::from(a) * (1.0 / 255.0),
+                ]
+            } else {
+                crate::lut::decode_bgra_u32(px)
+            };
             t.blend(lx, ly, col, cov, srgb_blend);
         }
     }
@@ -1788,7 +1802,7 @@ mod tests {
             i.params[0] = 4.0;
             i.fill[3] = 0.8;
             // A blur needs something below it to sample.
-            let mut px = vec![encode_bgra_u32([1.0, 1.0, 1.0, 1.0]); 64 * 64];
+            let mut px = vec![crate::lut::encode_bgra_u32([1.0, 1.0, 1.0, 1.0]); 64 * 64];
             let g = GlyphAtlasView { size: 16, pages: &[] };
             let mut scratch = Vec::new();
             {

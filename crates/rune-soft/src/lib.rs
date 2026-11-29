@@ -20,7 +20,8 @@ pub use clip::{NO_CLIP, clip_alpha, clip_bounds, ramp, sd_continuous, sd_rounded
 pub use damage::DamageTracker;
 pub use lut::{
     LIN_TO_SRGB, SRGB_TO_LIN, alpha_to_u8, blend_linear_bgra, blend_over_bgra, decode_bgra_u32,
-    encode_bgra_u32, encode_covered, lin_to_srgb_byte,
+    encode_bgra_u32, encode_covered, encode_covered_srgb, encode_premultiplied_srgb, encode_solid,
+    lin_to_srgb_byte,
 };
 #[cfg(target_os = "windows")]
 pub use gdi::GdiSurface;
@@ -41,6 +42,18 @@ pub const KIND_EFFECT: f32 = 12.0;
 pub const KIND_BACKDROP_BLUR: f32 = 13.0;
 
 /// Exact 128-byte POD mirror of `rune::render::Instance`.
+///
+/// # Colour space
+///
+/// `fill`, `border` and the gradient stops in `uv` arrive premultiplied in the
+/// frame's blend space, exactly as `rune::runtime::paint::premul` builds them:
+///
+/// - `set_srgb_blend(false)` (linear frames): premultiplied **linear** light.
+/// - `set_srgb_blend(true)` (gamma frames): premultiplied **sRGB-encoded**
+///   values, already through the transfer function.
+///
+/// The output buffer is sRGB-encoded `BGRA8` in both cases, so a gamma-space
+/// colour must be quantized, never encoded again.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
 pub struct SoftInstance {
@@ -263,13 +276,15 @@ impl SoftRenderer {
         let dirty = self.damage.update(instances, clear, width, height);
         stats.dirty_rect = dirty;
         if let Some(d) = dirty {
+            // `rune` hands the clear colour in the frame's own space, so it is
+            // quantized, not encoded a second time, in gamma frames.
+            let clear_px = crate::lut::encode_solid(clear, self.srgb_blend);
             if d.w == width && d.h == height && d.x == 0 && d.y == 0 {
-                pixels.fill(encode_bgra_u32(clear));
+                pixels.fill(clear_px);
             } else {
                 for y in d.y as usize..(d.y + d.h) as usize {
                     let row = y * width as usize;
-                    pixels[row + d.x as usize..row + (d.x + d.w) as usize]
-                        .fill(encode_bgra_u32(clear));
+                    pixels[row + d.x as usize..row + (d.x + d.w) as usize].fill(clear_px);
                 }
             }
             let mut target = raster::Target {
@@ -576,6 +591,83 @@ mod tests {
                     }
                 }
             }
+        }
+    }
+
+    /// Frame bytes of one pixel, as `BGRA`.
+    fn pixel_at(px: &[u8], w: usize, x: usize, y: usize) -> [u8; 4] {
+        let at = (y * w + x) * 4;
+        [px[at], px[at + 1], px[at + 2], px[at + 3]]
+    }
+
+    #[test]
+    fn gamma_frames_get_exact_authored_bytes() {
+        let atlas = vec![255u8; 16 * 16];
+        let pages: &[&[u8]] = &[&atlas];
+        let glyphs = GlyphAtlasView { size: 16, pages };
+        // #0062C7 authored in sRGB. A gamma frame receives those channels
+        // premultiplied and must quantize them, never re-encode them.
+        let blue = [0x00 as f32 / 255.0, 0x62 as f32 / 255.0, 0xc7 as f32 / 255.0, 1.0];
+        // The buffer is `BGRA`, so #0062C7 is stored as C7, 62, 00.
+        let want = [0xc7, 0x62, 0x00, 255];
+
+        // Rect: opaque fast path writes the encoded word.
+        let mut flat = rect(KIND_RECT, 0.0, 0.0, 8.0, 8.0);
+        flat.fill = blue;
+        let px = render_fast_bytes(&flat, 8, 8, &glyphs, PerfProfile::Full, true);
+        assert_eq!(pixel_at(&px, 8, 4, 4), want, "rect");
+
+        // Rounded rect with a border.
+        let mut card = rect(KIND_RECT, 0.0, 0.0, 12.0, 12.0);
+        card.radii = [3.0; 4];
+        card.params[0] = 1.0;
+        card.fill = blue;
+        card.border = blue;
+        let px = render_fast_bytes(&card, 16, 16, &glyphs, PerfProfile::Full, true);
+        assert_eq!(pixel_at(&px, 16, 6, 6), want, "rounded rect");
+
+        // Vertical gradient with equal stops is a flat encoded row.
+        let mut grad = rect(KIND_GRADIENT, 0.0, 0.0, 8.0, 8.0);
+        grad.fill = blue;
+        grad.uv = blue;
+        let px = render_fast_bytes(&grad, 8, 8, &glyphs, PerfProfile::Full, true);
+        assert_eq!(pixel_at(&px, 8, 4, 4), want, "gradient");
+
+        // Glyph at full coverage.
+        let mut glyph = rect(KIND_GLYPH, 0.0, 0.0, 16.0, 16.0);
+        glyph.fill = blue;
+        let px = render_fast_bytes(&glyph, 16, 16, &glyphs, PerfProfile::Full, true);
+        assert_eq!(pixel_at(&px, 16, 8, 8), want, "glyph");
+
+        // Translucent fill through the general path: 50% of an encoded word is
+        // half its channels, over transparent black.
+        let mut soft = rect(KIND_RECT, 0.0, 0.0, 8.0, 8.0);
+        soft.fill = [blue[0] * 0.5, blue[1] * 0.5, blue[2] * 0.5, 0.5];
+        let px = render_fast_bytes(&soft, 8, 8, &glyphs, PerfProfile::Full, true);
+        assert_eq!(pixel_at(&px, 8, 4, 4), [0x64, 0x31, 0x00, 0x80], "blend");
+
+        // Gray 0.5: 0x80 in a gamma frame, 0xBC once encoded from linear light.
+        let mut grey = rect(KIND_RECT, 0.0, 0.0, 8.0, 8.0);
+        grey.fill = [0.5, 0.5, 0.5, 1.0];
+        let px = render_fast_bytes(&grey, 8, 8, &glyphs, PerfProfile::Full, true);
+        assert_eq!(pixel_at(&px, 8, 4, 4), [0x80, 0x80, 0x80, 255], "gamma grey");
+        let px = render_fast_bytes(&grey, 8, 8, &glyphs, PerfProfile::Full, false);
+        assert_eq!(pixel_at(&px, 8, 4, 4), [0xbc, 0xbc, 0xbc, 255], "linear grey");
+    }
+
+    #[test]
+    fn linear_frames_encode_the_same_authored_colour() {
+        let glyphs = GlyphAtlasView { size: 16, pages: &[] };
+        // `Color::hex` decodes #0062C7 to linear light, which the frame then
+        // encodes back: the authored byte survives within one LSB.
+        let linear = [SRGB_TO_LIN[0x00], SRGB_TO_LIN[0x62], SRGB_TO_LIN[0xc7], 1.0];
+        let mut i = rect(KIND_RECT, 0.0, 0.0, 8.0, 8.0);
+        i.fill = linear;
+        let px = render_fast_bytes(&i, 8, 8, &glyphs, PerfProfile::Full, false);
+        let got = pixel_at(&px, 8, 4, 4);
+        assert_eq!(got[3], 255);
+        for (k, author) in [0xc7u8, 0x62, 0x00].iter().enumerate() {
+            assert!(got[k].abs_diff(*author) <= 1, "linear #{:02X}: {got:?}", author);
         }
     }
 

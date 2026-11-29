@@ -405,10 +405,45 @@ pub fn alpha_to_u8(a: f32) -> u8 {
     (a * 255.0 + 0.5) as u8
 }
 
-/// Encode a premultiplied linear colour at the given extra coverage.
+/// Encode a premultiplied **linear** colour at the given extra coverage.
+///
+/// Only for `set_srgb_blend(false)`, where `SoftInstance` colours arrive in
+/// linear light and the frame buffer is sRGB-encoded on write.
 #[inline]
 pub fn encode_covered(col: [f32; 4], cov: f32) -> u32 {
     encode_bgra_u32([col[0] * cov, col[1] * cov, col[2] * cov, col[3] * cov])
+}
+
+/// Quantize a premultiplied **sRGB-encoded** colour into a `BGRA` word.
+///
+/// In gamma-space frames (`set_srgb_blend(true)`) the buffer already holds
+/// encoded bytes and `SoftInstance` colours are built with `Color::premul_srgb`,
+/// so no transfer function may run here: applying one encodes twice.
+#[inline]
+pub fn encode_premultiplied_srgb(c: [f32; 4]) -> u32 {
+    u32::from_le_bytes([
+        alpha_to_u8(c[2]),
+        alpha_to_u8(c[1]),
+        alpha_to_u8(c[0]),
+        alpha_to_u8(c[3]),
+    ])
+}
+
+/// Quantize a premultiplied sRGB-encoded colour at the given extra coverage.
+#[inline]
+pub fn encode_covered_srgb(col: [f32; 4], cov: f32) -> u32 {
+    encode_premultiplied_srgb([col[0] * cov, col[1] * cov, col[2] * cov, col[3] * cov])
+}
+
+/// Encode an opaque or translucent solid into frame-buffer bytes, honouring the
+/// space its channels are already in.
+#[inline]
+pub fn encode_solid(c: [f32; 4], srgb_blend: bool) -> u32 {
+    if srgb_blend {
+        encode_premultiplied_srgb(c)
+    } else {
+        encode_bgra_u32(c)
+    }
 }
 
 /// Premultiplied source-over in linear light. Used when `set_srgb_blend(false)`.
@@ -480,6 +515,23 @@ mod tests {
             }
             previous = v;
         }
+    }
+
+    #[test]
+    fn gamma_space_encoding_does_not_run_the_transfer_function_twice() {
+        // #0062C7 authored as bytes: gamma frames carry these channels as-is.
+        let c = [0x00 as f32 / 255.0, 0x62 as f32 / 255.0, 0xc7 as f32 / 255.0, 1.0];
+        assert_eq!(encode_premultiplied_srgb(c).to_le_bytes(), [0xc7, 0x62, 0x00, 255]);
+        assert_eq!(encode_solid(c, true).to_le_bytes(), [0xc7, 0x62, 0x00, 255]);
+        // Gray 0.5 encoded is 0x80, not sRGB_encode(0.5) = 0xBC.
+        let grey = [0.5, 0.5, 0.5, 1.0];
+        assert_eq!(encode_premultiplied_srgb(grey).to_le_bytes(), [0x80, 0x80, 0x80, 255]);
+        // Linear frames keep the transfer function: 0.5 linear is 0xBC.
+        assert_eq!(encode_solid(grey, false).to_le_bytes()[0], lin_to_srgb_byte(0.5));
+        assert_eq!(lin_to_srgb_byte(0.5), 0xbc);
+        // Coverage scales in the encoded domain, exactly like the shader.
+        let half = encode_covered_srgb(grey, 0.5);
+        assert_eq!(half.to_le_bytes(), [0x40, 0x40, 0x40, 0x80]);
     }
 
     #[test]

@@ -254,6 +254,33 @@ mod tests {
     }
 
     #[test]
+    fn hard_clip_edges_are_proportional_at_fractional_coordinates() {
+        // A hard window edge at a fractional coordinate gives the pixel it cuts
+        // exactly the length of that pixel inside the window.
+        let full = [0.0, 0.0, 100.0, 100.0];
+        for (edge, x, want) in [(10.25f32, 10.5f32, 0.75f32), (10.75, 10.5, 0.25)] {
+            let clip = [edge, full[1], full[2], full[3]];
+            let got = clip_alpha([x, 50.0], clip, [0; 4]);
+            assert!((got - want).abs() < 1e-6, "left edge {edge} at x={x}: {got}");
+            assert_eq!(clip_alpha([x - 1.0, 50.0], clip, [0; 4]), 0.0);
+            assert_eq!(clip_alpha([x + 1.0, 50.0], clip, [0; 4]), 1.0);
+        }
+        for (edge, x, want) in [(30.25f32, 30.5f32, 0.25f32), (30.75, 30.5, 0.75)] {
+            let clip = [full[0], full[1], edge, full[3]];
+            let got = clip_alpha([x, 50.0], clip, [0; 4]);
+            assert!((got - want).abs() < 1e-6, "right edge {edge} at x={x}: {got}");
+            assert_eq!(clip_alpha([x + 1.0, 50.0], clip, [0; 4]), 0.0);
+            assert_eq!(clip_alpha([x - 1.0, 50.0], clip, [0; 4]), 1.0);
+        }
+        // The same ramp on the vertical edges.
+        for (edge, y, want) in [(10.25f32, 10.5f32, 0.75f32), (10.75, 10.5, 0.25)] {
+            let clip = [full[0], edge, full[2], full[3]];
+            let got = clip_alpha([50.0, y], clip, [0; 4]);
+            assert!((got - want).abs() < 1e-6, "top edge {edge} at y={y}: {got}");
+        }
+    }
+
+    #[test]
     fn rounded_clip_and_unpack() {
         let clip = [0.0, 0.0, 100.0, 100.0];
         let radii = f32::to_bits(10.0);

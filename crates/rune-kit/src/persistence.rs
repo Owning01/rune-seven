@@ -694,7 +694,7 @@ mod tests {
         let mut prefs = WindowPrefs::default();
         let plain = prefs.to_kit();
         assert_eq!(plain.c.bg_accent, Kit::win7(false).c.bg_accent);
-        assert_eq!(plain.ty.ui.size, 13.0);
+        assert_eq!(plain.ty.ui.size, 14.0);
         assert_eq!(plain.radius.md, 6.0);
 
         prefs.set_theme(Theme::Dark, false);

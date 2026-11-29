@@ -535,6 +535,29 @@ mod tests {
     }
 
     #[test]
+    fn coverage_scaling_keeps_a_premultiplied_srgb_source_premultiplied() {
+        // A colour byte above its alpha byte is what a halo looks like once the
+        // source is composited. Scaling by coverage must never create one.
+        for cov in [0.0f32, 0.02, 0.25, 0.5, 0.75, 0.999, 1.0] {
+            for a in 0..=255u8 {
+                for c in 0..=a {
+                    let col = [f32::from(c) / 255.0, 0.0, 0.0, f32::from(a) / 255.0];
+                    let px = encode_covered_srgb(col, cov);
+                    let [b, g, r, alpha] = px.to_le_bytes();
+                    assert_eq!((b, g), (0, 0), "cov {cov} c {c} a {a}");
+                    assert!(r <= alpha, "cov {cov} c {c} a {a}: r {r} > alpha {alpha}");
+                    if cov == 1.0 {
+                        assert_eq!(px, encode_premultiplied_srgb(col), "c {c} a {a}");
+                    }
+                    if cov == 0.0 {
+                        assert_eq!(px, 0, "c {c} a {a}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
     fn gamma_lut_matches_powf_at_endpoints() {
         let lut = coverage_gamma_lut(0.7);
         assert_eq!(lut[0], 0.0f32.powf(0.7));

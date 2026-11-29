@@ -269,7 +269,12 @@ fn pipelines_never_share_masks() {
     let mut ts = crate::text::TextSystem::default();
     let style = crate::tok::TextStyle::new(16.0, 400.0);
     let mut seen = Vec::new();
-    for pipeline in [ApplePipeline::SMOOTHED, ApplePipeline::UNSMOOTHED, ApplePipeline { flatten: false, ..ApplePipeline::UNSMOOTHED }] {
+    for pipeline in [
+        ApplePipeline::SMOOTHED,
+        ApplePipeline::UNSMOOTHED,
+        ApplePipeline { flatten: false, ..ApplePipeline::UNSMOOTHED },
+        ApplePipeline::LEGIBLE,
+    ] {
         ts.set_apple_pipeline(pipeline);
         let before = ts.atlas.rasterized();
         let mut q = Vec::new();

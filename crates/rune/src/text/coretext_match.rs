@@ -10,8 +10,12 @@ use super::ApplePipeline;
 /// platform (Linux, Windows, the web), which has no font smoothing to match. Both work on any
 /// OS (they are arithmetic on outlines, not calls into CoreText). Either way the pipeline
 /// floors pens to CoreGraphics' subpixel steps (`quantisation_steps`), flattens curves and
-/// hints small sizes as CoreGraphics does, and draws coverage as is. Windows blend in
-/// sRGB-encoded space, as CoreGraphics does, unless the app sets `App::srgb_blend`.
+/// hints small sizes as CoreGraphics does, and draws coverage as is. On Windows, [`Off`]
+/// also fits thin vertical stems to the pixel grid at 7–18 ppem ([`ApplePipeline::LEGIBLE`]),
+/// since there is no CoreText to match and 96-DPI text needs it. Windows blend in sRGB-encoded
+/// space, as CoreGraphics does, unless the app sets `App::srgb_blend`.
+///
+/// [`Off`]: FontSmoothing::Off
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum FontSmoothing {
@@ -21,7 +25,9 @@ pub enum FontSmoothing {
     On,
     /// Text that matches CoreText with font smoothing off, which is what macOS browsers draw
     /// for `-webkit-font-smoothing: antialiased`: the pipeline without the dilation
-    /// ([`ApplePipeline::UNSMOOTHED`]). Lighter than `On`. The default off macOS.
+    /// ([`ApplePipeline::UNSMOOTHED`]). Lighter than `On`. The default off macOS. On Windows it
+    /// is [`ApplePipeline::LEGIBLE`] instead: the same stages plus the small-size stem fitting
+    /// (`stem.rs`), which a 96-DPI screen needs and CoreText has no counterpart for.
     Off,
 }
 
@@ -32,12 +38,13 @@ impl Default for FontSmoothing {
 }
 
 impl FontSmoothing {
-    /// The CoreGraphics stages glyphs rasterise with: all of them for `On`, all but the
-    /// dilation for `Off`.
+    /// The stages glyphs rasterise with: all of CoreGraphics' for `On`, all but the dilation for
+    /// `Off`. On Windows `Off` adds the stem stage (`stem.rs`), which has no CoreGraphics
+    /// counterpart; elsewhere `Off` stays CoreText's own pipeline.
     pub fn pipeline(self) -> ApplePipeline {
         match self {
             FontSmoothing::On => ApplePipeline::SMOOTHED,
-            FontSmoothing::Off => ApplePipeline::UNSMOOTHED,
+            FontSmoothing::Off => if cfg!(windows) { ApplePipeline::LEGIBLE } else { ApplePipeline::UNSMOOTHED },
         }
     }
 }

@@ -2,7 +2,7 @@
 //!
 //! It starts from [`Kit::neutral`] and changes only what a 1x software-rendered screen needs:
 //! a high-contrast accent, a documented surface ladder, measured hairlines, short elevations and
-//! a 13 pt type scale. Everything else stays identical to the neutral kit.
+//! a 14 pt modular type scale. Everything else stays identical to the neutral kit.
 //!
 //! # The surface ladder
 //!
@@ -45,6 +45,7 @@
 use rune::{Color, El, Shadow, TextStyle, oklch, text};
 
 use crate::kit::{Kit, Radius, StateColors, Type};
+use crate::typography::{RATIO, type_scale};
 
 /// A zero-blur ring painted just inside the border box (`Kit::shadow_layers` leaves it alone).
 fn ring(c: Color) -> Shadow {
@@ -185,7 +186,7 @@ fn accent_for(ink: Color, page: Color, paper: Color, hue: f32, chroma: f32, dark
 pub enum FontScale {
     /// One step down, for dense panes on a small screen.
     Small,
-    /// The preset's own 13 pt scale.
+    /// The preset's own 14 pt scale.
     #[default]
     Normal,
     /// One step up, for a console read from a distance.
@@ -416,14 +417,10 @@ impl Kit {
         k.elevation.knob = vec![drop(1.0, 1.5, shadow), ring(k.c.border_strong)];
         k.elevation.switch_off = vec![ring(k.c.border_base)];
 
-        // 96 DPI calibration: 13 pt controls, a half-point larger body, familiar radii.
-        k.ty.ui = TextStyle::new(13.0, 400.0).lh(20.0);
-        k.ty.ui_medium = TextStyle { weight: 500.0, ..k.ty.ui };
-        // The compact cut follows the preset's own 13 pt control text onto a 16 point line; the
-        // neutral scale's 14 would otherwise sit a point larger than the preset's `ui`.
-        k.ty.ui_compact = k.ty.ui.lh(16.0);
-        k.ty.body = TextStyle::new(13.5, 400.0).lh(20.0);
-        k.ty.body_medium = TextStyle { weight: 500.0, ..k.ty.body };
+        // 96 DPI calibration: one modular scale anchored at 14 pt. Every size and line height
+        // is a whole point, and the medium cuts are 600: Segoe UI has no 500 at 96 DPI, so the
+        // old hand-built 500 rendered as Regular.
+        k.ty = type_scale(14.0, RATIO);
         k.radius.sm = 4.0;
         k.radius.md = 6.0;
         k.radius.lg = 8.0;
@@ -432,8 +429,8 @@ impl Kit {
 
     /// Scales every type token by `FontScale`, keeping line heights on whole points.
     ///
-    /// `FontScale::Normal` returns the kit unchanged. Sizes move to half points, so 13
-    /// becomes 12 (Small) or 15 (Large) and line heights stay integers for 96 DPI. Weights,
+    /// `FontScale::Normal` returns the kit unchanged. Sizes move to half points, so 14
+    /// becomes 13 (Small) or 16 (Large) and line heights stay integers for 96 DPI. Weights,
     /// families and tracking are kept; components that read `k.ty` follow with no change of
     /// their own.
     pub fn with_font_scale(mut self, scale: FontScale) -> Self {
@@ -470,9 +467,9 @@ impl Kit {
         text(s).font(font).color(self.c.text_base)
     }
 
-    /// A block title: the UI face one point larger at the medium weight, in the base ink.
+    /// A block title: the UI face one point larger at 600, in the base ink.
     pub fn subheading(&self, s: impl Into<String>) -> El {
-        let font = TextStyle { size: self.ty.ui.size + 1.0, weight: 500.0, ..self.ty.ui };
+        let font = TextStyle { size: self.ty.ui.size + 1.0, weight: 600.0, ..self.ty.ui };
         text(s).font(font).color(self.c.text_base)
     }
 
@@ -532,11 +529,20 @@ mod tests {
     #[test]
     fn win7_keeps_the_96_dpi_scale_and_light_elevations() {
         let k = Kit::win7(false);
-        assert_eq!(k.ty.ui.size, 13.0);
+        // One modular scale anchored at 14: body and controls share the size, the medium cuts
+        // are 600 (Segoe UI has no 500 at 96 DPI), and every line height is a whole point.
+        assert_eq!(k.ty.ui.size, 14.0);
         assert_eq!(k.ty.ui.weight, 400.0);
-        assert_eq!(k.ty.ui_medium.size, 13.0);
-        assert_eq!(k.ty.ui_medium.weight, 500.0);
-        assert_eq!(k.ty.body.size, 13.5);
+        assert_eq!(k.ty.ui_medium.size, 14.0);
+        assert_eq!(k.ty.ui_medium.weight, 600.0);
+        assert_eq!(k.ty.body.size, 14.0);
+        assert_eq!(k.ty.ui.line_height, 21.0);
+        assert_eq!(k.ty.ui_compact.size, 14.0);
+        assert_eq!(k.ty.ui_compact.line_height, 16.0);
+        assert_eq!(k.ty.small.size, 11.0, "the caption is the scale's floor");
+        assert_eq!(k.ty.small.line_height, 16.0);
+        assert_eq!(k.ty.text_small.size, 12.0, "labels sit one step under body");
+        assert_eq!(k.ty.text_small.line_height, 17.0);
         assert_eq!((k.radius.sm, k.radius.md, k.radius.lg), (4.0, 6.0, 8.0));
         for layers in [&k.elevation.raised, &k.elevation.button_neutral] {
             assert_eq!(layers.len(), 2, "a card is one drop shadow plus one ring");

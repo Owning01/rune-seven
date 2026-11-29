@@ -4,7 +4,7 @@
 //! with clip, opacity, optional rotation, blur and PlusLighter. Buffers come
 //! from a pool owned by `SoftRenderer`, so a settled frame allocates nothing.
 
-use crate::clip::{NO_CLIP, clip_alpha, rect_clip_bounds, sd_rounded};
+use crate::clip::{NO_CLIP, clip_alpha, rect_clip_bounds};
 use crate::lut::blend_over_bgra;
 use crate::raster::{Target, raster_instance};
 use crate::{GlyphAtlasView, ImagePageView, PerfProfile, SoftInstance};
@@ -34,11 +34,6 @@ fn give_buf(pool: &mut Vec<Vec<u32>>, v: Vec<u32>) {
 }
 
 #[inline]
-fn clamp01(v: f32) -> f32 {
-    v.clamp(0.0, 1.0)
-}
-
-#[inline]
 fn scale_px(px: u32, k: f32) -> u32 {
     let b = px.to_le_bytes();
     let mut out = [0u8; 4];
@@ -46,6 +41,11 @@ fn scale_px(px: u32, k: f32) -> u32 {
         *o = (f32::from(*v) * k + 0.5).min(255.0) as u8;
     }
     u32::from_le_bytes(out)
+}
+
+#[inline]
+fn scale_lin(c: [f32; 4], k: f32) -> [f32; 4] {
+    [c[0] * k, c[1] * k, c[2] * k, c[3] * k]
 }
 
 /// Render `[start, end)`. Returns the number of culled ordinary instances.
@@ -119,8 +119,16 @@ fn composite_layer(
 ) {
     let turned = inst.border[1] != 0.0;
     let grow = 1.0 + inst.params[2] * 2.0;
+    // Turned contents can land anywhere in the parent window, so the composite
+    // covers that window. It is a window on absolute coordinates, not the
+    // local buffer size: nested layers keep absolute geometry.
     let mut abs = if turned {
-        [0.0, 0.0, parent.width as f32, parent.height as f32]
+        [
+            parent.ox as f32,
+            parent.oy as f32,
+            (parent.ox + parent.width as i32) as f32,
+            (parent.oy + parent.height as i32) as f32,
+        ]
     } else {
         [
             inst.rect[0] - grow,
@@ -143,11 +151,13 @@ fn composite_layer(
         abs[2] = abs[2].min((d.x + d.w) as f32);
         abs[3] = abs[3].min((d.y + d.h) as f32);
     }
+    let (wx0, wy0) = (parent.ox, parent.oy);
+    let (wx1, wy1) = (parent.ox + parent.width as i32, parent.oy + parent.height as i32);
     let [x0, y0, x1, y1] = [
-        (abs[0].floor() as i32).max(0).min(parent.width as i32),
-        (abs[1].floor() as i32).max(0).min(parent.height as i32),
-        (abs[2].ceil() as i32).max(0).min(parent.width as i32),
-        (abs[3].ceil() as i32).max(0).min(parent.height as i32),
+        (abs[0].floor() as i32).clamp(wx0, wx1),
+        (abs[1].floor() as i32).clamp(wy0, wy1),
+        (abs[2].ceil() as i32).clamp(wx0, wx1),
+        (abs[3].ceil() as i32).clamp(wy0, wy1),
     ];
     if x0 >= x1 || y0 >= y1 {
         return;
@@ -176,13 +186,6 @@ fn composite_layer(
     let plus = inst.params[0] == 1.0;
     let clip = inst.clip;
     let fade = inst.fade;
-    let border = inst.border;
-    let rounded = border != [0.0; 4];
-    let clip_half = if rounded {
-        [(clip[2] - clip[0]) * 0.5, (clip[3] - clip[1]) * 0.5]
-    } else {
-        [0.0, 0.0]
-    };
     if opacity <= 0.0 {
         give_buf(ctx.pool, data);
         return;
@@ -193,14 +196,9 @@ fn composite_layer(
         for lx in 0..bw {
             let sx = x0 + lx as i32;
             let p = [sx as f32 + 0.5, sy as f32 + 0.5];
-            let mut cov = clip_alpha(p, clip, fade);
-            if rounded {
-                cov *= clamp01(0.5 - sd_rounded(
-                    [p[0] - clip[0] - clip_half[0], p[1] - clip[1] - clip_half[1]],
-                    clip_half,
-                    border,
-                ));
-            }
+            // The packed fade already carries the rounded clip (word 3); the
+            // turn lives in `border` and must never be read as a corner radius.
+            let cov = clip_alpha(p, clip, fade);
             if cov <= 0.0 {
                 continue;
             }
@@ -212,10 +210,13 @@ fn composite_layer(
             if src == 0 {
                 continue;
             }
-            let src = scale_px(src, cov * opacity);
+            let k = cov * opacity;
             // One destination read feeds both blend paths.
             let dst = parent.get((sx - parent.ox) as u32, (sy - parent.oy) as u32);
             let px = if ctx.srgb_blend {
+                // The layer buffer is already premultiplied sRGB, so coverage and
+                // opacity scale the encoded channels, exactly like the shader.
+                let src = scale_px(src, k);
                 let s = src.to_le_bytes();
                 if plus {
                     let d = dst.to_le_bytes();
@@ -224,14 +225,18 @@ fn composite_layer(
                     blend_over_bgra(dst, s[0], s[1], s[2], s[3])
                 }
             } else {
-                let src_lin = crate::lut::decode_bgra_u32(src);
-                let dst_lin = crate::lut::decode_bgra_u32(dst);
-                let k = 1.0 - src_lin[3];
+                // Linear frame: decode first, then scale. Scaling the encoded
+                // bytes here would darken every translucent layer edge, because
+                // the transfer curve is not linear.
+                let s = crate::lut::decode_bgra_u32(src);
+                let d = crate::lut::decode_bgra_u32(dst);
+                let src_lin = scale_lin(s, k);
+                let back = 1.0 - src_lin[3];
                 crate::lut::encode_bgra_u32([0, 1, 2, 3].map(|c| {
                     if plus {
-                        (src_lin[c] + dst_lin[c]).min(1.0)
+                        (src_lin[c] + d[c]).min(1.0)
                     } else {
-                        src_lin[c] + dst_lin[c] * k
+                        src_lin[c] + d[c] * back
                     }
                 }))
             };
@@ -589,6 +594,144 @@ mod tests {
                 }
             }
         }
+    }
+
+    fn layer_scene(marker: SoftInstance, content: SoftInstance) -> Vec<SoftInstance> {
+        vec![marker, content, rect(9.0, 0.0, 0.0, 0.0, 0.0)]
+    }
+
+    #[test]
+    fn a_layer_far_from_the_origin_paints_its_whole_frame() {
+        let mut r = SoftRenderer::new(PerfProfile::Full);
+        let g = GlyphAtlasView { size: 16, pages: &[] };
+        let mut px = vec![0u32; 200 * 200];
+        let mut open = rect(8.0, 100.0, 100.0, 40.0, 40.0);
+        open.fill[3] = 0.5;
+        let v = layer_scene(open, rect(0.0, 100.0, 100.0, 40.0, 40.0));
+        r.render_impl(&mut px, 200, 200, [0.0; 4], &v, &g, &[], true);
+        let white = crate::lut::lin_to_srgb_byte(0.5);
+        for (x, y) in [(100, 100), (101, 101), (120, 120), (139, 139)] {
+            let p = px[y * 200 + x].to_le_bytes();
+            assert_eq!(p, [white, white, white, 128], "layer pixel ({x},{y})");
+        }
+        for (x, y) in [(99, 99), (140, 140), (140, 100), (100, 140)] {
+            assert_eq!(px[y * 200 + x].to_le_bytes()[3], 0, "outside ({x},{y})");
+        }
+
+        // A blurred layer takes the same local window, so it must not clip either.
+        let mut blur = vec![0u32; 200 * 200];
+        let mut open = rect(8.0, 100.0, 100.0, 40.0, 40.0);
+        open.params[2] = 2.0;
+        let v = layer_scene(open, rect(0.0, 100.0, 100.0, 40.0, 40.0));
+        r.render_impl(&mut blur, 200, 200, [0.0; 4], &v, &g, &[], true);
+        assert_eq!(blur[120 * 200 + 120].to_le_bytes()[3], 255);
+        assert!(blur[120 * 200 + 99].to_le_bytes()[3] > 0, "blur must spill past the edge");
+        assert_eq!(blur[120 * 200 + 98].to_le_bytes()[3], 0);
+    }
+
+    #[test]
+    fn nested_layers_keep_absolute_geometry() {
+        let mut r = SoftRenderer::new(PerfProfile::Full);
+        let g = GlyphAtlasView { size: 16, pages: &[] };
+        let mut px = vec![0u32; 120 * 120];
+        // Outer layer at 20, inner at 40: the inner local buffer is only 20 px
+        // wide, so clamping its contents to that size would cull them entirely.
+        let mut outer = rect(8.0, 20.0, 20.0, 60.0, 60.0);
+        outer.fill[3] = 0.5;
+        let mut inner = rect(8.0, 40.0, 40.0, 20.0, 20.0);
+        inner.fill[3] = 0.5;
+        let v = vec![
+            outer,
+            inner,
+            rect(0.0, 40.0, 40.0, 20.0, 20.0),
+            rect(9.0, 0.0, 0.0, 0.0, 0.0),
+            rect(9.0, 0.0, 0.0, 0.0, 0.0),
+        ];
+        r.render_impl(&mut px, 120, 120, [0.0; 4], &v, &g, &[], true);
+        let p = px[50 * 120 + 50].to_le_bytes();
+        let white = crate::lut::lin_to_srgb_byte(0.25);
+        assert_eq!(p, [white, white, white, 64], "nested layer pixel");
+        assert_eq!(px[39 * 120 + 50].to_le_bytes()[3], 0, "above the inner layer");
+        assert_eq!(px[21 * 120 + 50].to_le_bytes()[3], 0, "above the outer layer");
+    }
+
+    #[test]
+    fn a_turned_layer_keeps_its_clip_rectangular() {
+        let mut r = SoftRenderer::new(PerfProfile::Full);
+        let g = GlyphAtlasView { size: 16, pages: &[] };
+        let mut px = vec![0u32; 200 * 200];
+        let mut open = rect(8.0, 0.0, 0.0, 100.0, 100.0);
+        open.clip = [0.0, 0.0, 100.0, 100.0];
+        // A turn lives in border[1..4]; it must never be read as a corner radius.
+        open.border = [0.0, 0.001, 50.0, 50.0];
+        let v = layer_scene(open, rect(0.0, 0.0, 0.0, 100.0, 100.0));
+        r.render_impl(&mut px, 200, 200, [0.0; 4], &v, &g, &[], true);
+        for (x, y) in [(2, 2), (2, 97), (97, 2), (97, 97), (50, 50)] {
+            assert_eq!(px[y * 200 + x].to_le_bytes()[3], 255, "turned clip ({x},{y})");
+        }
+        for (x, y) in [(100, 50), (50, 100), (100, 100)] {
+            assert_eq!(px[y * 200 + x].to_le_bytes()[3], 0, "outside the clip ({x},{y})");
+        }
+    }
+
+    #[test]
+    fn a_turned_layer_still_applies_its_packed_rounded_clip() {
+        let mut r = SoftRenderer::new(PerfProfile::Full);
+        let g = GlyphAtlasView { size: 16, pages: &[] };
+        let mut px = vec![0u32; 200 * 200];
+        let mut open = rect(8.0, 0.0, 0.0, 100.0, 100.0);
+        open.clip = [0.0, 0.0, 100.0, 100.0];
+        open.border = [0.0, 0.001, 50.0, 50.0];
+        // A uniform 20 px radius is stored as exact f32 bits in fade word 3.
+        open.fade[3] = f32::to_bits(20.0);
+        let v = layer_scene(open, rect(0.0, 0.0, 0.0, 100.0, 100.0));
+        r.render_impl(&mut px, 200, 200, [0.0; 4], &v, &g, &[], true);
+        assert_eq!(px[2 * 200 + 2].to_le_bytes()[3], 0, "outside the rounded corner");
+        assert_eq!(px[10 * 200 + 10].to_le_bytes()[3], 255, "inside the rounded corner");
+        assert_eq!(px[50 * 200 + 50].to_le_bytes()[3], 255, "layer centre");
+    }
+
+    #[test]
+    fn a_linear_layer_applies_opacity_in_linear_light() {
+        // A white layer at 50% over a 0.2-linear background must land at 0.6
+        // linear, not at "half of the encoded 255" (0.315 linear).
+        let mut r = SoftRenderer::new(PerfProfile::Full);
+        let g = GlyphAtlasView { size: 16, pages: &[] };
+        let mut open = rect(8.0, 40.0, 40.0, 16.0, 16.0);
+        open.fill[3] = 0.5;
+        let v = layer_scene(open, rect(0.0, 40.0, 40.0, 16.0, 16.0));
+        let mut px = vec![0u32; 64 * 64];
+        r.render_impl(&mut px, 64, 64, [0.2, 0.2, 0.2, 1.0], &v, &g, &[], true);
+        let p = px[48 * 64 + 48].to_le_bytes();
+        let want = crate::lut::lin_to_srgb_byte(0.6);
+        assert!(p[3] == 255 && p[0].abs_diff(want) <= 1, "linear layer {p:?}, want {want}");
+
+        // Gamma frames scale the encoded channels instead: 255/2 over 51 reads 153.
+        let mut px = vec![0u32; 64 * 64];
+        r.set_srgb_blend(true);
+        r.render_impl(&mut px, 64, 64, [0.2, 0.2, 0.2, 1.0], &v, &g, &[], true);
+        let p = px[48 * 64 + 48].to_le_bytes();
+        assert_eq!(p, [153, 153, 153, 255], "gamma layer {p:?}");
+    }
+
+    #[test]
+    fn blur_256_matches_a_direct_window_sum() {
+        let (w, h, r) = (256usize, 256usize, 17usize);
+        let mut src = vec![0u32; w * h];
+        for (i, p) in src.iter_mut().enumerate() {
+            let v = (i * 53 % 251) as u8;
+            *p = u32::from_le_bytes([v, v.wrapping_add(7), v.wrapping_mul(5), 255]);
+        }
+        let expected = naive_blur(&src, w, h, r);
+        let mut data = src;
+        let mut pool = Vec::new();
+        let mut scratch = Vec::new();
+        let glyphs = GlyphAtlasView { size: 16, pages: &[] };
+        {
+            let mut c = test_ctx(&mut pool, &mut scratch, &glyphs);
+            blur_layer(&mut data, w, h, r, &mut c);
+        }
+        assert_eq!(data, expected, "256x256 r={r} drifted from the direct sum");
     }
 
     #[test]

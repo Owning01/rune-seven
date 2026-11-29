@@ -74,6 +74,36 @@ fn han_text_falls_back_to_the_languages_font() {
     assert_ne!(fonts("ja"), fonts("zh"));
 }
 
+/// A family that isn't installed falls back to the sans slot: the same face, so the same
+/// advances and the same line, and a missing display family never changes a layout's metrics.
+#[test]
+fn a_missing_family_lays_out_as_the_sans_slot() {
+    let mut ts = TextSystem::default();
+    let style = TextStyle::new(13.0, 400.0);
+    let plain = ts.layout_rich("Fallback metrics 0123", &[], style, 1.0, None);
+    let missing = ts.layout_rich("Fallback metrics 0123", &[], style.family(Family::Named("Rune No Such Family 7")), 1.0, None);
+    assert_eq!(plain.full_width(), missing.full_width());
+    assert_eq!(plain.height(), missing.height());
+    let fonts = |layout: &Layout<Ink>| -> Vec<(u64, u32)> {
+        layout
+            .lines()
+            .flat_map(|line| line.items())
+            .filter_map(|item| match item {
+                PositionedLayoutItem::GlyphRun(run) => Some((run.run().font().data.id(), run.run().font().index)),
+                _ => None,
+            })
+            .collect()
+    };
+    assert_eq!(fonts(&plain), fonts(&missing), "the sans slot's first face");
+    // The same holds for a bold request: the slot's bold face stands in for the missing family.
+    let bold = TextStyle { weight: 700.0, ..style };
+    let named = TextStyle { family: Family::Named("Rune No Such Family 7"), ..bold };
+    assert_eq!(
+        ts.layout_rich("Fallback metrics 0123", &[], bold, 1.0, None).full_width(),
+        ts.layout_rich("Fallback metrics 0123", &[], named, 1.0, None).full_width()
+    );
+}
+
 /// A tab shapes as a space: no missing-glyph box, and the same advance.
 #[test]
 fn a_tab_draws_as_a_space() {

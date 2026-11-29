@@ -2,6 +2,9 @@
 
 use std::cell::RefCell;
 
+#[cfg(any(all(windows, not(feature = "embedded-fonts")), test))]
+use parley::FontFamilyName;
+
 use super::{TextSystem, measure, names_system_mono};
 
 thread_local! {
@@ -22,23 +25,82 @@ pub(crate) fn choose_families(sans: &str, mono: &str) {
 }
 
 /// The slot strings for `sans` and `mono`. Web has no system fonts to fall back on, so its
-/// slots end in the bundled faces.
+/// slots end in the bundled faces. A lean Windows build always ends them in the OS's UI and
+/// monospace families, so an app that names one of those itself doesn't get it twice.
 pub(super) fn slots(sans: &str, mono: &str) -> (String, String) {
     if cfg!(target_arch = "wasm32") {
         (format!("{sans}, Inter"), format!("{mono}, IBM Plex Mono"))
     } else {
         #[cfg(all(windows, not(feature = "embedded-fonts")))]
-        let sans = if sans.is_empty() { super::system_fonts::WIN7_SANS_FALLBACK.to_owned() }
-            else { format!("{sans}, {}", super::system_fonts::WIN7_SANS_FALLBACK) };
+        let sans = with_fallback(sans, super::system_fonts::WIN7_SANS_FALLBACK);
         #[cfg(not(all(windows, not(feature = "embedded-fonts"))))]
         let sans = sans.to_owned();
         // The same for monospace: an app that names no installed face still gets one.
         #[cfg(all(windows, not(feature = "embedded-fonts")))]
-        let mono = if mono.is_empty() { super::system_fonts::WIN7_MONO_FALLBACK.to_owned() }
-            else { format!("{mono}, {}", super::system_fonts::WIN7_MONO_FALLBACK) };
+        let mono = with_fallback(mono, super::system_fonts::WIN7_MONO_FALLBACK);
         #[cfg(not(all(windows, not(feature = "embedded-fonts"))))]
         let mono = mono.to_owned();
         (sans, mono)
+    }
+}
+
+/// `css`, followed by every family of `fallback` it doesn't already name, so the list fontique
+/// resolves is the same however the app wrote the OS families: no repeated names, no changed
+/// order for the ones it wrote. Case and quoting don't matter, as in CSS.
+#[cfg(any(all(windows, not(feature = "embedded-fonts")), test))]
+fn with_fallback(css: &str, fallback: &str) -> String {
+    let named = |css: &str| -> Vec<String> {
+        FontFamilyName::parse_css_list(css)
+            .flatten()
+            .filter_map(|family| match family {
+                FontFamilyName::Named(name) => Some(name.into_owned().to_lowercase()),
+                FontFamilyName::Generic(_) => None,
+            })
+            .collect()
+    };
+    let present = named(css);
+    let missing: Vec<&str> = fallback
+        .split(',')
+        .map(str::trim)
+        .filter(|name| !name.is_empty() && !present.iter().any(|p| p == &name.to_lowercase()))
+        .collect();
+    if css.trim().is_empty() {
+        fallback.to_owned()
+    } else if missing.is_empty() {
+        css.to_owned()
+    } else {
+        format!("{css}, {}", missing.join(", "))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::with_fallback;
+
+    /// A family the fallback already names is not named again, wherever and however the app
+    /// wrote it; the rest follow the app's list in their own order.
+    #[test]
+    fn a_fallback_is_added_once_and_after_the_apps_own_families() {
+        assert_eq!(with_fallback("", "Segoe UI, Tahoma"), "Segoe UI, Tahoma");
+        // Naming one of the fallback's families adds only the rest.
+        assert_eq!(with_fallback("Segoe UI", "Segoe UI, Tahoma"), "Segoe UI, Tahoma");
+        assert_eq!(with_fallback("Inter, Segoe UI", "Segoe UI, Tahoma"), "Inter, Segoe UI, Tahoma");
+        assert_eq!(with_fallback("Tahoma, Segoe UI", "Segoe UI, Tahoma"), "Tahoma, Segoe UI");
+        assert_eq!(with_fallback("\"Segoe UI\", tahoma", "Segoe UI, Tahoma"), "\"Segoe UI\", tahoma");
+        assert_eq!(with_fallback("Inter", "Segoe UI, Tahoma"), "Inter, Segoe UI, Tahoma");
+        assert_eq!(with_fallback("IBM Plex Mono", "Consolas, Courier New"), "IBM Plex Mono, Consolas, Courier New");
+        assert_eq!(with_fallback("sans-serif", "Segoe UI, Tahoma"), "sans-serif, Segoe UI, Tahoma");
+    }
+
+    /// The lean build's slots end in the OS's own families exactly once.
+    #[cfg(all(windows, not(feature = "embedded-fonts")))]
+    #[test]
+    fn the_slots_name_each_os_fallback_once() {
+        use super::slots;
+        assert_eq!(slots("", ""), ("Segoe UI, Tahoma".into(), "Consolas, Courier New".into()));
+        assert_eq!(slots("Segoe UI", "Consolas"), ("Segoe UI, Tahoma".into(), "Consolas, Courier New".into()));
+        assert_eq!(slots("Segoe UI, Tahoma", "Consolas, Courier New"), ("Segoe UI, Tahoma".into(), "Consolas, Courier New".into()), "no family twice");
+        assert_eq!(slots("Inter", "IBM Plex Mono"), ("Inter, Segoe UI, Tahoma".into(), "IBM Plex Mono, Consolas, Courier New".into()));
     }
 }
 

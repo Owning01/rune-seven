@@ -23,11 +23,14 @@ use crate::color::Color;
 mod flatten;
 #[path = "hint.rs"]
 mod hint;
+#[path = "stem.rs"]
+mod stem;
 
 pub(crate) use flatten::flatten;
 pub(crate) use hint::{HintMetrics, autohint, truetype_metrics};
 
-/// Which stages of CoreGraphics' glyph pipeline run.
+/// Which glyph stages run: CoreGraphics' (dilation, flattening, the y autohinter) and, where a
+/// platform wants it, the Windows stem stage.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct ApplePipeline {
     /// The colour-keyed outline dilation: CoreText's font smoothing.
@@ -36,18 +39,26 @@ pub struct ApplePipeline {
     pub flatten: bool,
     /// The y autohinter at integer ppem 7–18 with zero vertical phase.
     pub hint: bool,
+    /// The Windows 96-DPI stem stage (`stem.rs`): thin vertical stems fitted to the pixel grid.
+    /// Not a CoreGraphics stage; it reads the outline before flattening, so it needs `flatten`.
+    pub stem: bool,
 }
 
 impl ApplePipeline {
     /// CoreText with font smoothing on, the macOS default.
-    pub const SMOOTHED: ApplePipeline = ApplePipeline { dilate: true, flatten: true, hint: true };
+    pub const SMOOTHED: ApplePipeline = ApplePipeline { dilate: true, flatten: true, hint: true, stem: false };
     /// CoreText with smoothing off (`CGContextSetShouldSmoothFonts(false)`, a browser's
     /// `-webkit-font-smoothing: antialiased`): it still flattens and autohints.
-    pub const UNSMOOTHED: ApplePipeline = ApplePipeline { dilate: false, flatten: true, hint: true };
+    pub const UNSMOOTHED: ApplePipeline = ApplePipeline { dilate: false, flatten: true, hint: true, stem: false };
+    /// The pipeline Windows draws 96-DPI text with, where there is no CoreText to match: CoreText's
+    /// flattening and y autohinting, no dilation, and `stem.rs`'s small-size stem fitting. Text is
+    /// the same weight as `UNSMOOTHED` (the stage preserves a stem's width and adds 1/8 px) but
+    /// a thin stem covers one pixel column instead of two half-covered ones.
+    pub const LEGIBLE: ApplePipeline = ApplePipeline { dilate: false, flatten: true, hint: true, stem: true };
 
     /// A glyph key's tag for this pipeline.
     fn bits(self) -> u8 {
-        (self.dilate as u8) | (self.flatten as u8) << 1 | (self.hint as u8) << 2
+        (self.dilate as u8) | (self.flatten as u8) << 1 | (self.hint as u8) << 2 | (self.stem as u8) << 3
     }
 }
 
@@ -204,14 +215,26 @@ pub(crate) fn design_outline(cx: &mut ScaleContext, font: FontRef<'_>, coords: &
 
 /// Steps 2–5 of the recipe, each stage as `pipeline` selects: fractional origin first, then
 /// dilation by `radius`, the autohinter (with the same radius, 0 undilated) when `metrics` is
-/// given and the vertical phase is zero, and CoreGraphics' flattening into lines.
+/// given and the vertical phase is zero, CoreGraphics' flattening into lines, and the Windows
+/// stem stage when `stem` is set (it reads the outline before flattening, so a flattened curve
+/// piece can't read as a stem side).
 pub(crate) fn prepare_outline(path: &[Cmd], pipeline: ApplePipeline, ppem: f64, radius: f64, phase: Point, metrics: Option<HintMetrics>) -> Path {
     let moved: Path = path.iter().map(|c| c.map(|v| [v[0] + phase[0], v[1] + phase[1]])).collect();
     let (mut out, radius) = if pipeline.dilate { (dilate(&moved, radius, radius), radius) } else { (moved, 0.0) };
     if pipeline.hint && phase[1] == 0.0 && let Some(t) = metrics.and_then(|m| autohint(m, ppem, radius)) {
         out = out.into_iter().map(|c| c.map(|v| [v[0], t.apply(v[1])])).collect();
     }
-    if pipeline.flatten { flatten(&out) } else { out }
+    if pipeline.flatten {
+        // The stem stage finds its sides in the outline before flattening: a flattened curve is a
+        // run of short near-vertical lines, and one landing between a stem's sides would break
+        // their pairing. Its ink test uses the flattened path, where curves cross correctly.
+        let flat = flatten(&out);
+        out = match pipeline.stem.then(|| stem::hint(&out, &flat, ppem)).flatten() {
+            Some(fitted) => flatten(&fitted),
+            None => flat,
+        };
+    }
+    out
 }
 
 /// Zeno coverage of a prepared (y-up) outline, flattened by zeno if it still has curves.

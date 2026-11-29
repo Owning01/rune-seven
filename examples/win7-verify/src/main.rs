@@ -19,6 +19,7 @@
 //! win7-verify.exe --snap verify-snap-dark.png --scene dark --scale 1
 //! win7-verify.exe --snap verify-gallery-light.png --scene gallery --scale 1
 //! win7-verify.exe --snap verify-gallery-dark.png --scene gallery-dark --scale 1
+//! win7-verify.exe --snap verify-gallery-emerald.png --scene gallery-emerald --scale 1
 //! ```
 
 use rune::tok::TextStyle;
@@ -27,7 +28,7 @@ use rune::{
 };
 use rune_kit::{
     Badge, BadgeVariant, Button, ButtonVariant, Checkbox, ControlSize, Kit, SegmentedControl,
-    StatCard, StatusBar, Switch, Tabs, WindowTitlebar,
+    StatCard, StatusBar, Switch, Tabs, Win7Accent, WindowTitlebar,
 };
 
 const WINDOW: (f32, f32) = (640.0, 540.0);
@@ -60,6 +61,8 @@ struct State {
     active: bool,
     profile: PerfProfile,
     dark: bool,
+    /// Esquema de acento del kit Win7 (7 esquemas de `Win7Accent::ALL`).
+    accent: Win7Accent,
     view: View,
     /// La acción del último botón de la galería, como feedback en la barra de estado.
     last_action: &'static str,
@@ -82,6 +85,7 @@ impl Default for State {
             active: false,
             profile: PerfProfile::Balanced,
             dark: false,
+            accent: Win7Accent::Cobalt,
             view: View::Verify,
             last_action: "",
             name: TextEdit::new("Mostrador 01"),
@@ -102,17 +106,41 @@ fn profile_name(profile: PerfProfile) -> &'static str {
     }
 }
 
+/// Los siete esquemas del kit, en el orden de `Win7Accent::ALL`, con su nombre visible.
+const ACCENTS: [(Win7Accent, &str); 7] = [
+    (Win7Accent::Cobalt, "Cobalto"),
+    (Win7Accent::Emerald, "Esmeralda"),
+    (Win7Accent::Amber, "Ámbar"),
+    (Win7Accent::Crimson, "Carmesí"),
+    (Win7Accent::Slate, "Grafito"),
+    (Win7Accent::Violet, "Violeta"),
+    (Win7Accent::Teal, "Verde azulado"),
+];
+
+fn accent_name(accent: Win7Accent) -> &'static str {
+    ACCENTS
+        .iter()
+        .find(|(scheme, _)| *scheme == accent)
+        .map_or("Cobalto", |(_, name)| *name)
+}
+
+/// El kit del estado: apariencia clara u oscura más el esquema de acento elegido.
+fn kit_for(state: &State) -> Kit {
+    Kit::win7_with_accent(state.dark, state.accent)
+}
+
 /// Añade una línea al log. Ningún error de E/S detiene la app.
 fn log_state(event: &str, state: &State) {
     use std::io::Write;
 
     let line = format!(
-        "event={event} view={} counter={} active={} profile={} dark={}\n",
+        "event={event} view={} counter={} active={} profile={} dark={} accent={}\n",
         state.view.id(),
         state.counter,
         state.active,
         profile_name(state.profile),
-        state.dark
+        state.dark,
+        accent_name(state.accent)
     );
     let path = std::env::temp_dir().join(LOG_FILE);
     if let Ok(mut file) = std::fs::OpenOptions::new()
@@ -328,12 +356,19 @@ fn field(
     route: fn(&mut State) -> &mut TextEdit,
     k: &Kit,
 ) -> El {
+    // La caja del campo la dibuja el elemento: borde, fondo y relleno como un
+    // control Win7, no sólo el texto.
     text_input(edit, k.ty.ui)
         .key(key)
         .single_line()
         .h(30.0)
         .grow(1.0)
         .shrink()
+        .px(8.0)
+        .radius(k.radius.sm)
+        .fill(k.c.bg_base)
+        .border(1.0, k.c.border_base)
+        .focus_ring(2.0, 1.0, k.c.border_focus)
         .placeholder(placeholder.to_owned(), k.c.text_muted)
         .color(k.c.text_base)
         .caret(k.c.bg_accent, k.c.layer_03)
@@ -378,6 +413,27 @@ fn gallery_restore(state: &mut State) {
 fn gallery_delete(state: &mut State) {
     state.last_action = "Eliminar";
     log_state("gallery-delete", state);
+}
+
+/// Una muestra de acento: el color real del esquema y un anillo cuando está elegido.
+fn accent_swatch(index: usize, accent: Win7Accent, label: &'static str, state: &State, k: &Kit) -> El {
+    let swatch = Kit::win7_with_accent(state.dark, accent).c.bg_accent;
+    let selected = state.accent == accent;
+    let chip = el().key(format!("gal-accent-{index}")).role("button").label(label).focusable(true)
+        .checked(selected)
+        .w(20.0).h(20.0).radius(3.0).center()
+        .fill(swatch)
+        // El elegido lleva un anillo oscuro del propio kit; los demás, la hairline normal.
+        .border(
+            if selected { 2.0 } else { 1.0 },
+            if selected { k.c.text_base } else { k.c.border_base },
+        )
+        .focus_ring(2.0, 1.0, k.c.border_focus)
+        .on_press(move |s: &mut State| {
+            s.accent = accent;
+            log_state("accent", s);
+        });
+    k.interactive(chip)
 }
 
 fn gallery_view(state: &State, k: &Kit) -> El {
@@ -464,12 +520,17 @@ fn gallery_view(state: &State, k: &Kit) -> El {
             k,
             col().gap(10.0)
                 .child(
-                    row().key("gal-segmented-row").h(28.0).gap(12.0).center_y()
+                    row().key("gal-segmented-row").h(28.0).gap(10.0).center_y()
                         .child(segmented)
-                        .child(Badge::new("96 DPI").variant(BadgeVariant::Neutral).build(k).key("gal-badge-dpi"))
                         .child(Badge::new("AA").variant(BadgeVariant::Accent).build(k).key("gal-badge-aa"))
                         .child(el().grow(1.0))
-                        .child(Badge::new("sin acciones").variant(BadgeVariant::Subtle).build(k).key("gal-badge-action")),
+                        .child(
+                            row().key("gal-accents").gap(4.0).center_y()
+                                .child(text("Acento").font(k.ty.small).color(k.c.text_muted))
+                                .children(ACCENTS.iter().enumerate().map(|(i, (accent, name))| {
+                                    accent_swatch(i, *accent, name, state, k)
+                                })),
+                        ),
                 )
                 .child(
                     row().key("gal-stats").gap(10.0)
@@ -497,7 +558,10 @@ fn status_bar(state: &State, k: &Kit) -> El {
         View::Gallery => {
             let action = if state.last_action.is_empty() { "sin acciones" } else { state.last_action };
             StatusBar::new()
-                .left(format!("Galería Win7 96 DPI · Último botón: {action}"))
+                .left(format!(
+                    "Galería Win7 96 DPI · Acento: {} · Último botón: {action}",
+                    accent_name(state.accent)
+                ))
                 .badge(theme, theme_badge)
                 .badge("AA", k.c.info)
                 .right("Botones · Campos · Estados")
@@ -507,7 +571,7 @@ fn status_bar(state: &State, k: &Kit) -> El {
 }
 
 fn view(state: &State, _cx: &mut Cx<State>) -> El {
-    let k = Kit::win7(state.dark);
+    let k = kit_for(state);
     let tabs = Tabs::new()
         .tab("verify", "Verificación")
         .tab("gallery", "Galería 96 DPI")
@@ -563,6 +627,13 @@ fn gallery_dark(state: &mut State) {
     state.last_action = "Eliminar";
 }
 
+/// Galería con otro esquema de acento: prueba que `Win7Accent` recolorea el kit entero.
+fn gallery_emerald(state: &mut State) {
+    state.view = View::Gallery;
+    state.accent = Win7Accent::Emerald;
+    state.last_action = "Verde azulado";
+}
+
 type Scene = (&'static str, fn(&mut State));
 static SCENES: &[Scene] = &[
     ("clicked", clicked),
@@ -570,6 +641,7 @@ static SCENES: &[Scene] = &[
     ("dark", dark),
     ("gallery", gallery),
     ("gallery-dark", gallery_dark),
+    ("gallery-emerald", gallery_emerald),
 ];
 
 fn main() {
@@ -611,8 +683,9 @@ mod tests {
         "gal-card-buttons", "gal-btn-primary", "gal-btn-secondary", "gal-btn-ghost", "gal-btn-danger",
         "gal-card-fields", "gal-field-name", "gal-field-search",
         "gal-sw-shadows", "gal-sw-guides", "gal-ck-compact", "gal-ck-thick",
-        "gal-card-mixed", "segment0", "segment1",
-        "gal-badge-dpi", "gal-badge-aa", "gal-badge-action",
+        "gal-card-mixed", "segment0", "segment1", "gal-badge-aa",
+        "gal-accents", "gal-accent-0", "gal-accent-1", "gal-accent-2", "gal-accent-3",
+        "gal-accent-4", "gal-accent-5", "gal-accent-6",
         "gal-stat-frames", "gal-stat-latency", "gal-stat-memory",
         "status-bar", "left", "right",
     ];
@@ -795,6 +868,13 @@ mod tests {
             );
             assert_disjoint(&runtime, &["gal-stat-frames", "gal-stat-latency", "gal-stat-memory"]);
             assert_disjoint(&runtime, &["gal-sw-shadows", "gal-sw-guides", "gal-ck-compact", "gal-ck-thick"]);
+            assert_disjoint(
+                &runtime,
+                &[
+                    "gal-accent-0", "gal-accent-1", "gal-accent-2", "gal-accent-3",
+                    "gal-accent-4", "gal-accent-5", "gal-accent-6",
+                ],
+            );
             // Los cuatro botones comparten la línea base: misma altura y mismo y.
             let primary = rect_of(&runtime, "gal-btn-primary");
             for key in ["gal-btn-secondary", "gal-btn-ghost", "gal-btn-danger"] {
@@ -849,18 +929,94 @@ mod tests {
         assert!(!runtime.state.dark);
     }
 
+    /// Deja que los springs de color lleguen a destino.
+    fn settle(runtime: &mut Runtime<State>) {
+        for _ in 0..60 {
+            runtime.frame(1.0 / 60.0);
+        }
+    }
+
+    /// Dos colores iguales dentro de una tolerancia por canal (los rellenos animan).
+    fn near(a: Color, b: Color, tolerance: f32) -> bool {
+        (a.r - b.r).abs() <= tolerance
+            && (a.g - b.g).abs() <= tolerance
+            && (a.b - b.b).abs() <= tolerance
+            && (a.a - b.a).abs() <= tolerance
+    }
+
+        fn text_of(runtime: &Runtime<State>, key: &str) -> String {
+        runtime
+            .elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some(key))
+            .and_then(|e| e.text)
+            .unwrap_or_default()
+    }
+
+    #[test]
+    fn accent_swatches_recolor_the_gallery() {
+        let state = State { view: View::Gallery, ..State::default() };
+        let mut runtime = runtime_for(state);
+        assert_eq!(runtime.state.accent, Win7Accent::Cobalt);
+
+        let cobalt = Kit::win7_with_accent(false, Win7Accent::Cobalt);
+        let emerald = Kit::win7_with_accent(false, Win7Accent::Emerald);
+        assert_ne!(cobalt.c.bg_accent, emerald.c.bg_accent, "los esquemas comparten acento");
+
+        press(&mut runtime, "gal-accent-1");
+        assert_eq!(runtime.state.accent, Win7Accent::Emerald);
+        settle(&mut runtime);
+        let primary = runtime
+            .elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some("gal-btn-primary"))
+            .unwrap_or_else(|| panic!("sin el botón primario"));
+        assert!(
+            near(primary.fill, emerald.c.bg_accent, 0.01),
+            "el primario no tomó el acento esmeralda: {:?} != {:?}",
+            primary.fill,
+            emerald.c.bg_accent
+        );
+        assert!(text_of(&runtime, "left").contains("Esmeralda"), "{}", text_of(&runtime, "left"));
+
+        // El segmentado del tema también recolorea: oscuro usa el acento de la apariencia oscura.
+        press(&mut runtime, "segment1");
+        assert!(runtime.state.dark);
+        settle(&mut runtime);
+        let dark_emerald = Kit::win7_with_accent(true, Win7Accent::Emerald);
+        let primary = runtime
+            .elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some("gal-btn-primary"))
+            .unwrap_or_else(|| panic!("sin el botón primario"));
+        assert!(
+            near(primary.fill, dark_emerald.c.bg_accent, 0.01),
+            "el primario no tomó el acento oscuro: {:?} != {:?}",
+            primary.fill,
+            dark_emerald.c.bg_accent
+        );
+    }
+
     #[test]
     fn gallery_tokens_clear_wcag_aa_in_both_themes() {
         for dark in [false, true] {
             let k = Kit::win7(dark);
             let body = contrast(k.c.text_base, k.c.bg_base);
             let muted = contrast(k.c.text_muted, k.c.bg_base);
-            let on_accent = contrast(k.c.text_inverse, k.c.bg_accent);
-            let on_danger = contrast(k.c.danger.fg, k.c.danger.bg);
             assert!(body >= 7.0, "dark={dark}: text_base sobre bg_base es {body:.2}:1");
             assert!(muted >= 4.5, "dark={dark}: text_muted sobre bg_base es {muted:.2}:1");
-            assert!(on_accent >= 4.5, "dark={dark}: texto sobre el accent es {on_accent:.2}:1");
+
+            let on_danger = contrast(k.c.danger.fg, k.c.danger.bg);
             assert!(on_danger >= 4.5, "dark={dark}: texto sobre peligro es {on_danger:.2}:1");
+
+            // Cada esquema resuelve su luminosidad: el texto del acento pasa AA siempre.
+            for accent in Win7Accent::ALL {
+                let k = Kit::win7_with_accent(dark, accent);
+                let ink = contrast(k.c.text_contrast, k.c.bg_accent);
+                assert!(ink >= 4.5, "dark={dark} {accent:?}: texto sobre el acento es {ink:.2}:1");
+                let on_page = contrast(k.c.bg_accent, k.c.page);
+                assert!(on_page >= 3.0, "dark={dark} {accent:?}: acento sobre la página es {on_page:.2}:1");
+            }
         }
     }
 

@@ -2,6 +2,12 @@
 //! to fonts that also have a `STAT` table (the macOS system font among them), and so does
 //! HarfRust, but Parley hands HarfRust the font size in device pixels as the point size, so on a
 //! 2x display 14 pt text was tracked as 28 pt text. [`Trak::spacing`] corrects for that.
+//!
+//! The Windows 7 UI faces (Segoe UI, Tahoma, Consolas, Courier New, Inter) have no `trak` table,
+//! so on the lean Windows build, where there is no CoreText to match either, an untracked font
+//! gets [`optical_px`] instead: positive tracking below 16 pt, nothing there, and negative
+//! tracking for display sizes. Small text separates its letters; large text tightens, as
+//! optical sizing does.
 
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -9,17 +15,68 @@ use std::rc::Rc;
 use parley::fontique::Blob;
 use swash::FontRef;
 
-/// A font's horizontal track-0 tracking, in font units, at each point size its table lists.
+/// Whether untracked fonts get Rune's own optical tracking: the lean Windows build, whose slots
+/// hold the OS fonts and whose text has no CoreText advances to reproduce. A build with bundled
+/// faces keeps its exact, untracked advances.
+const OPTICAL: bool = cfg!(all(windows, not(feature = "embedded-fonts")));
+
+/// Optical tracking in em, by the text's point size: the sizes a 96-DPI UI uses, then display
+/// sizes. Between the listed sizes the value is interpolated; beyond them the ends hold.
+const OPTICAL_EM: [(f32, f32); 7] =
+    [(8.0, 0.020), (11.0, 0.014), (13.0, 0.009), (16.0, 0.0), (20.0, -0.004), (24.0, -0.008), (32.0, -0.012)];
+
+/// Rune's optical tracking at `points`-point text, in em.
+fn optical_em(points: f32) -> f32 {
+    if !points.is_finite() || points <= 0.0 {
+        return 0.0;
+    }
+    let Some(i) = OPTICAL_EM.iter().position(|&(size, _)| size >= points) else {
+        return OPTICAL_EM[OPTICAL_EM.len() - 1].1;
+    };
+    if i == 0 {
+        return OPTICAL_EM[0].1;
+    }
+    let ((s0, v0), (s1, v1)) = (OPTICAL_EM[i - 1], OPTICAL_EM[i]);
+    v0 + (points - s0) / (s1 - s0) * (v1 - v0)
+}
+
+/// Rune's optical tracking in device px for `points`-point text set at `px` device px: the
+/// point size chooses the tracking, as a `trak` table does, so a 2x display keeps the same
+/// physical spacing as the 1x one.
+pub(super) fn optical_px(px: f32, points: f32) -> f32 {
+    if !px.is_finite() || px <= 0.0 {
+        return 0.0;
+    }
+    optical_em(points) * px
+}
+
+/// A font's horizontal track-0 tracking, in font units, at each point size its table lists, or
+/// Rune's optical tracking when the font has no table.
 pub(super) struct Trak {
     sizes: Vec<(f32, f32)>,
     units_per_em: f32,
+    /// Rune's optical tracking instead of a table's ([`OPTICAL`]); HarfRust applies no table
+    /// for these fonts, so nothing is corrected, only added.
+    optical: bool,
 }
 
 impl Trak {
-    /// The table of a font HarfRust tracks: one with both `trak` and `STAT`.
+    /// The table of a font HarfRust tracks (one with both `trak` and `STAT`), else Rune's
+    /// optical tracking in a build that wants it.
     pub(super) fn of(font: FontRef<'_>) -> Option<Trak> {
-        font.table(swash::tag_from_bytes(b"STAT"))?;
-        Trak::parse(font.table(swash::tag_from_bytes(b"trak"))?, font.metrics(&[]).units_per_em)
+        let upem = font.metrics(&[]).units_per_em;
+        if font.table(swash::tag_from_bytes(b"STAT")).is_some()
+            && let Some(data) = font.table(swash::tag_from_bytes(b"trak"))
+            && let Some(trak) = Trak::parse(data, upem)
+        {
+            return Some(trak);
+        }
+        OPTICAL.then(Trak::optical)
+    }
+
+    /// Rune's optical tracking, sized in points by [`optical_em`].
+    fn optical() -> Trak {
+        Trak { sizes: Vec::new(), units_per_em: 1.0, optical: true }
     }
 
     /// Track 0 of a `trak` table, or the interpolation between the tracks around it, read the way
@@ -69,7 +126,7 @@ impl Trak {
             .enumerate()
             .map(|(s, (size, &a))| (fixed(size), b.get(s).map_or(a, |&b| a + t * (b - a))))
             .collect();
-        Some(Trak { sizes, units_per_em: units_per_em as f32 })
+        Some(Trak { sizes, units_per_em: units_per_em as f32, optical: false })
     }
 
     /// Tracking at `points`, in font units: interpolated between the listed sizes and held
@@ -91,8 +148,12 @@ impl Trak {
     /// Letter spacing, in device px, that turns the tracking HarfRust applied to a run at `px`
     /// device pixels into Core Text's tracking for `points`-point text (its point size, or the
     /// size an explicit optical size stands for) scaled to the run, or removes it when `on` is
-    /// false. HarfRust rounds tracking to whole font units; Core Text truncates.
+    /// false. HarfRust rounds tracking to whole font units; Core Text truncates. An optical
+    /// font has no table HarfRust applies, so its result is added as is.
     pub(super) fn spacing(&self, px: f32, points: f32, on: bool) -> f32 {
+        if self.optical {
+            return if on { optical_px(px, points) } else { 0.0 };
+        }
         let applied = self.units(px).round();
         let wanted = if on { self.units(points).trunc() } else { 0.0 };
         (wanted - applied) * px / self.units_per_em
@@ -101,12 +162,12 @@ impl Trak {
 
 #[cfg(test)]
 mod tests {
-    use super::Trak;
+    use super::*;
 
     /// Part of the macOS system font's track-0 row.
     fn system() -> Trak {
         let sizes = [(12.0, 0.0), (13.0, -12.0), (14.0, -22.0), (24.0, 6.0), (28.0, 28.0), (32.0, 26.0), (36.0, 21.0)];
-        Trak { sizes: sizes.to_vec(), units_per_em: 2048.0 }
+        Trak { sizes: sizes.to_vec(), units_per_em: 2048.0, optical: false }
     }
 
     #[test]
@@ -166,6 +227,52 @@ mod tests {
         assert_eq!(t.sizes, [(12.0, 0.0), (24.0, 20.0)]);
         let t = Trak::parse(&table(&[(0.5, &[8, 16])], &sizes), 2048).unwrap();
         assert_eq!(t.sizes, [(12.0, 8.0), (24.0, 16.0)]);
+    }
+
+    #[test]
+    fn optical_tracking_rises_below_sixteen_points_and_falls_above() {
+        let px = |points| optical_px(points, points);
+        for (small, large) in [(11.0, 12.0), (12.0, 13.0), (13.0, 14.0)] {
+            assert!(px(small) > px(large), "{small} pt tracks more than {large} pt");
+            assert!(px(small) > 0.0, "{small} pt is positive");
+        }
+        assert_eq!(px(16.0), 0.0, "16 pt is the neutral size");
+        for (large, larger) in [(20.0, 24.0), (24.0, 32.0)] {
+            assert!(px(large) < 0.0, "{large} pt tightens");
+            assert!(px(larger) < px(large), "{larger} pt tightens more than {large} pt");
+        }
+        assert_eq!(optical_em(40.0), optical_em(32.0), "past the table the last value holds");
+        assert_eq!(optical_em(4.0), optical_em(8.0), "below the table the first value holds");
+        assert!(px(40.0) < px(32.0), "larger text tightens further");
+        assert_eq!(px(0.0), 0.0);
+        assert!(px(-3.0).is_finite());
+        assert!(px(f32::NAN).is_finite());
+    }
+
+    #[test]
+    fn optical_tracking_is_chosen_in_points_and_scaled_to_device_pixels() {
+        let t = Trak::optical();
+        // 13 pt at 1x: the em value at the point size, in one device px per point.
+        assert_eq!(t.spacing(13.0, 13.0, true), optical_px(13.0, 13.0));
+        // At 2x the physical spacing is the same: the point size picks the value, not the ppem.
+        assert_eq!(t.spacing(26.0, 13.0, true), optical_px(26.0, 13.0));
+        assert!((t.spacing(26.0, 13.0, true) - 2.0 * t.spacing(13.0, 13.0, true)).abs() < 1e-6);
+        // An explicit optical size tracks the size it stands for, scaled to the set size.
+        assert_eq!(t.spacing(28.0, 14.0, true), optical_px(28.0, 14.0));
+        // `trak` off removes it, as for a table.
+        assert_eq!(t.spacing(13.0, 13.0, false), 0.0);
+    }
+
+    #[test]
+    fn untracked_fonts_get_optical_tracking_only_in_the_lean_build() {
+        const INTER: &[u8] = include_bytes!("../../assets/Inter-Regular.ttf");
+        let font = FontRef::from_index(INTER, 0).expect("Inter");
+        assert!(font.table(swash::tag_from_bytes(b"trak")).is_none(), "Inter has no trak table");
+        assert_eq!(Trak::of(font).is_some(), OPTICAL);
+        if OPTICAL {
+            let trak = Trak::of(font).expect("the optical tracker");
+            assert_eq!(trak.spacing(11.0, 11.0, true), optical_px(11.0, 11.0));
+        }
     }
 
     #[test]

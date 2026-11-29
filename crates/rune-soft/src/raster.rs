@@ -8,7 +8,13 @@ use crate::lut::{
 };
 use crate::{DirtyRect, GlyphAtlasView, ImagePageView, PerfProfile, SoftInstance};
 
-const SHADOW_INSIDE: f32 = 0.99863125;
+/// What a unit-mass Gaussian shadow sums to well inside the box: one.
+///
+/// Every path normalizes by the mass of the sampling window (see
+/// [`shadow_weight_sum`]), so the far-inside early exit is exactly the limit of
+/// the quadrature. Left at the unnormalized window sum, the exit met the
+/// straight band with a hard step (0.777 to 0.9986 on Balanced).
+const SHADOW_INSIDE: f32 = 1.0;
 
 #[inline]
 fn clamp01(v: f32) -> f32 {
@@ -23,6 +29,21 @@ fn mix(a: f32, b: f32, t: f32) -> f32 {
 #[inline]
 fn scale_col(c: [f32; 4], k: f32) -> [f32; 4] {
     [c[0] * k, c[1] * k, c[2] * k, c[3] * k]
+}
+
+/// Parameter of a vertical gradient at one device row centre.
+///
+/// The two stops land on the first and last fully covered row centres, so the
+/// top row is exactly the authored top colour and the bottom row exactly the
+/// bottom one. A box shorter than two pixels has no span between centres and
+/// takes the middle, which is also the average of a sub-pixel box.
+#[inline]
+fn vertical_gradient_t(py: f32, y: f32, h: f32) -> f32 {
+    if h >= 2.0 {
+        clamp01((py - y - 0.5) / (h - 1.0))
+    } else {
+        0.5
+    }
 }
 
 /// Per-instance glyph coverage curve.
@@ -116,8 +137,13 @@ impl Target<'_> {
     }
 }
 
-/// Conservative absolute-pixel bounding box of one instance.
-pub(crate) fn instance_bounds(i: &SoftInstance, width: u32, height: u32) -> [i32; 4] {
+/// Conservative absolute-pixel bounding box of one instance, unclamped.
+///
+/// Layer targets are windows onto the same absolute coordinate space: their
+/// width and height are only the local buffer size, so clamping here would cull
+/// every primitive whose absolute position sits past it. Bound to the local
+/// window in [`local_bounds`] instead.
+fn instance_bounds_abs(i: &SoftInstance) -> [i32; 4] {
     let kind = i.params[1] as i32;
     // Effect slots and layers do not rasterize as ordinary quads.
     if kind == 12 || kind == 8 || kind == 9 {
@@ -177,25 +203,31 @@ pub(crate) fn instance_bounds(i: &SoftInstance, width: u32, height: u32) -> [i32
         x1.ceil() as i32,
         y1.ceil() as i32,
     ]
-    .into_iter()
-    .enumerate()
-    .fold([0i32; 4], |mut acc, (k, v)| {
-        acc[k] = v.clamp(0, if k % 2 == 0 { width as i32 } else { height as i32 });
-        acc
-    })
+}
+
+/// Absolute bounds of one instance clipped to a whole width by height surface.
+/// Damage tracking works in surface coordinates, where this clamp is the frame.
+pub(crate) fn instance_bounds(i: &SoftInstance, width: u32, height: u32) -> [i32; 4] {
+    let b = instance_bounds_abs(i);
+    let (w, h) = (width as i32, height as i32);
+    [b[0].clamp(0, w), b[1].clamp(0, h), b[2].clamp(0, w), b[3].clamp(0, h)]
 }
 
 #[inline]
 fn local_bounds(t: &Target<'_>, abs: [i32; 4]) -> Option<(u32, u32, u32, u32)> {
-    let mut x0 = (abs[0] - t.ox).max(0);
-    let mut y0 = (abs[1] - t.oy).max(0);
-    let mut x1 = (abs[2] - t.ox).min(t.width as i32);
-    let mut y1 = (abs[3] - t.oy).min(t.height as i32);
+    // Wide math: an unclamped bound can sit at the i32 edge, and a layer's
+    // origin is then subtracted from it.
+    let ox = i64::from(t.ox);
+    let oy = i64::from(t.oy);
+    let mut x0 = (i64::from(abs[0]) - ox).max(0);
+    let mut y0 = (i64::from(abs[1]) - oy).max(0);
+    let mut x1 = (i64::from(abs[2]) - ox).min(i64::from(t.width));
+    let mut y1 = (i64::from(abs[3]) - oy).min(i64::from(t.height));
     if let Some(d) = t.dirty {
-        x0 = x0.max(d.x as i32 - t.ox);
-        y0 = y0.max(d.y as i32 - t.oy);
-        x1 = x1.min((d.x + d.w) as i32 - t.ox);
-        y1 = y1.min((d.y + d.h) as i32 - t.oy);
+        x0 = x0.max(i64::from(d.x) - ox);
+        y0 = y0.max(i64::from(d.y) - oy);
+        x1 = x1.min(i64::from(d.x) + i64::from(d.w) - ox);
+        y1 = y1.min(i64::from(d.y) + i64::from(d.h) - oy);
     }
     if x0 >= x1 || y0 >= y1 {
         return None;
@@ -217,7 +249,7 @@ pub(crate) fn raster_instance(
     if kind == 8 || kind == 9 || kind == 12 {
         return false;
     }
-    let abs = instance_bounds(inst, target.width, target.height);
+    let abs = instance_bounds_abs(inst);
     let b = match local_bounds(target, abs) {
         Some(b) => b,
         None => return false,
@@ -363,7 +395,7 @@ fn general_loop(
                     let d = sd_rounded([px - center[0], py - center[1]], half, radii);
                     let soft = params[2].max(0.5);
                     let cov = clamp01(0.5 - d / (soft * 2.0));
-                    let t = clamp01((py - inst.rect[1]) / inst.rect[3].max(1.0));
+                    let t = vertical_gradient_t(py, inst.rect[1], inst.rect[3]);
                     let bottom = uv;
                     if params[0] > 0.0 {
                         let inner = clamp01(0.5 - (d + params[0]) / (soft * 2.0));
@@ -473,7 +505,7 @@ pub(crate) fn render_general(
         oy: 0,
         dirty: None,
     };
-    let abs = instance_bounds(inst, width, height);
+    let abs = instance_bounds_abs(inst);
     let b = match local_bounds(&target, abs) {
         Some(b) => b,
         None => return false,
@@ -506,18 +538,22 @@ pub(crate) fn shadow_cov_bruteforce(
     if q[0].abs() <= half[0] - 6.0 * sigma && q[1].abs() <= half[1] - corner - 6.0 * sigma {
         return SHADOW_INSIDE;
     }
+    let norm = 1.0 / shadow_weight_sum(n, sigma);
+    let scale = core::f32::consts::FRAC_1_SQRT_2 / sigma;
     let lo = q[1] - half[1];
     let hi = q[1] + half[1];
     let start = (-3.0 * sigma).clamp(lo, hi);
     let end = (3.0 * sigma).clamp(lo, hi);
     let step = (end - start) / n as f32;
+    let mut cdf = 0.5 + 0.5 * gaussian_erf(start * scale);
     let mut v = 0.0;
     for k in 0..n {
         let g = start + step * (k as f32 + 0.5);
-        let w = (-g * g / (2.0 * sigma * sigma)).exp() / (2.5066283 * sigma) * step;
-        v += shadow_x(q[0], q[1] - g, sigma, corner, half) * w;
+        let next = 0.5 + 0.5 * gaussian_erf((start + step * (k + 1) as f32) * scale);
+        v += shadow_x(q[0], q[1] - g, sigma, corner, half) * (next - cdf);
+        cdf = next;
     }
-    v
+    v * norm
 }
 
 #[inline]
@@ -882,12 +918,11 @@ fn gradient_fast_path(
     let center = [x + half[0], y + half[1]];
     let top = inst.fill;
     let bottom = inst.uv;
-    let inv_h = 1.0 / inst.rect[3].max(1.0);
     let stride = t.width as usize;
     let ox = t.ox;
     for ly in b.1..b.3 {
         let py = (t.oy + ly as i32) as f32 + 0.5;
-        let tt = clamp01((py - y) * inv_h);
+        let tt = vertical_gradient_t(py, y, h);
         let m = [
             mix(top[0], bottom[0], tt),
             mix(top[1], bottom[1], tt),
@@ -1014,12 +1049,17 @@ fn glyph_fast_path(
     true
 }
 
+/// Abramowitz-Stegun 7.1.27, the same polynomial as `erf2` in `shader.wgsl`.
+///
+/// The approximation is `1 - 1/r^4`: squaring `r` only once leaves a CDF that
+/// is far too shallow, which turns the Gaussian shadow into a long dark halo.
 #[inline]
 fn gaussian_erf(x: f32) -> f32 {
     let s = if x > 0.0 { 1.0 } else if x < 0.0 { -1.0 } else { 0.0 };
     let a = x.abs();
     let r = 1.0 + (0.278393 + (0.230389 + 0.078108 * (a * a)) * a) * a;
-    s - s / (r * r)
+    let r2 = r * r;
+    s - s / (r2 * r2)
 }
 
 #[inline]
@@ -1032,20 +1072,16 @@ fn shadow_x(x: f32, y: f32, sigma: f32, corner: f32, half: [f32; 2]) -> f32 {
     hi - lo
 }
 
-/// Total weight of the unclamped `[-3σ, 3σ]` Gaussian quadrature. One value per
-/// instance, so a straight shadow band never repeats the `exp()` terms.
+/// Total Gaussian mass of the `[-3σ, 3σ]` window every shadow profile samples.
+///
+/// One value per instance, so a straight shadow band never repeats the
+/// quadrature. `n == 0` is the Retro profile, which draws a flat rim instead.
 pub(crate) fn shadow_weight_sum(n: usize, sigma: f32) -> f32 {
-    if n == 0 {
+    if n == 0 || sigma <= 0.0 {
         return 0.0;
     }
-    let reach = 3.0 * sigma;
-    let step = 2.0 * reach / n as f32;
-    let mut sum = 0.0;
-    for i in 0..n {
-        let g = -reach + step * (i as f32 + 0.5);
-        sum += (-g * g / (2.0 * sigma * sigma)).exp() / (2.5066283 * sigma) * step;
-    }
-    sum
+    let scale = core::f32::consts::FRAC_1_SQRT_2 / sigma;
+    0.5 * (gaussian_erf(3.0 * sigma * scale) - gaussian_erf(-3.0 * sigma * scale))
 }
 
 pub(crate) fn shadow_cov(
@@ -1057,38 +1093,50 @@ pub(crate) fn shadow_cov(
     profile: PerfProfile,
     weight_sum: f32,
 ) -> f32 {
-    if q[0].abs() <= half[0] - 6.0 * sigma && q[1].abs() <= half[1] - corner - 6.0 * sigma {
-        return SHADOW_INSIDE;
-    }
     if profile == PerfProfile::Retro {
-        // Clean elevation rim: a 2 px linear falloff hugging the border.
-        // No `erf` or `exp`, so Retro stays the cheapest profile.
+        // Clean elevation rim: a 2 px linear falloff hugging the border, over a
+        // flat interior. No `erf` or `exp`, so Retro stays the cheapest
+        // profile. It must run before the far-inside early exit: that exit is a
+        // full-strength shadow, while Retro's plate is deliberately lighter.
         let d = sd_rounded(q, half, [corner; 4]).max(0.0);
         return 0.28 * (1.0 - (d * 0.5).min(1.0));
+    }
+    if q[0].abs() <= half[0] - 6.0 * sigma && q[1].abs() <= half[1] - corner - 6.0 * sigma {
+        return SHADOW_INSIDE;
     }
     let straight = half[1] - corner;
     // Straight horizontal band: the cross-section of the rounded rect does not
     // change over the whole quadrature window, so every sample shares the same
     // `shadow_x` and only its Gaussian weights differ. Two `erf` calls replace
-    // `n` `exp()` terms, which is most of a card or window shadow.
+    // `n` cell masses, which is most of a card or window shadow. The window is
+    // full there, so the normalized weights make the band the closed-form x
+    // integral.
     if weight_sum > 0.0 && straight >= 3.0 * sigma && q[1].abs() <= straight - 3.0 * sigma {
         let scale = core::f32::consts::FRAC_1_SQRT_2 / sigma;
         let lo = 0.5 + 0.5 * gaussian_erf((q[0] - half[0]) * scale);
         let hi = 0.5 + 0.5 * gaussian_erf((q[0] + half[0]) * scale);
-        return (hi - lo) * weight_sum;
+        return hi - lo;
     }
+    // Off the straight band the window may be cut by the box's own top or
+    // bottom edge. Weight each slice by the Gaussian mass it actually covers:
+    // a midpoint weight would lose 22% of the mass for the two-sample Balanced
+    // window, and normalizing that guess stretches the shadow past its edge.
+    let norm = if weight_sum > 0.0 { 1.0 / weight_sum } else { 0.0 };
+    let scale = core::f32::consts::FRAC_1_SQRT_2 / sigma;
     let lo = q[1] - half[1];
     let hi = q[1] + half[1];
     let start = (-3.0 * sigma).clamp(lo, hi);
     let end = (3.0 * sigma).clamp(lo, hi);
     let step = (end - start) / n as f32;
+    let mut cdf = 0.5 + 0.5 * gaussian_erf(start * scale);
     let mut v = 0.0;
     for k in 0..n {
         let g = start + step * (k as f32 + 0.5);
-        let w = (-g * g / (2.0 * sigma * sigma)).exp() / (2.5066283 * sigma) * step;
-        v += shadow_x(q[0], q[1] - g, sigma, corner, half) * w;
+        let next = 0.5 + 0.5 * gaussian_erf((start + step * (k + 1) as f32) * scale);
+        v += shadow_x(q[0], q[1] - g, sigma, corner, half) * (next - cdf);
+        cdf = next;
     }
-    v
+    v * norm
 }
 
 #[inline]
@@ -1611,6 +1659,15 @@ mod tests {
         px
     }
 
+    fn render_sized(i: &SoftInstance, w: u32, h: u32, srgb: bool, profile: PerfProfile) -> Vec<u32> {
+        let mut px = vec![0u32; (w * h) as usize];
+        let mut t = Target { pixels: &mut px, width: w, height: h, ox: 0, oy: 0, dirty: None };
+        let g = GlyphAtlasView { size: 16, pages: &[] };
+        let mut scratch = Vec::new();
+        raster_instance(i, &mut t, &g, &[], profile, srgb, &mut scratch);
+        px
+    }
+
     fn render_one_srgb(i: &SoftInstance, srgb_blend: bool) -> Vec<u32> {
         let mut px = target(64, 64);
         let mut t = Target { pixels: &mut px, width: 64, height: 64, ox: 0, oy: 0, dirty: None };
@@ -1977,5 +2034,221 @@ mod tests {
         assert!((edge - 0.28).abs() < 1e-6, "{edge}");
         assert!(near < edge && near > 0.0, "{near}");
         assert_eq!(far, 0.0);
+    }
+
+    #[test]
+    fn straight_edges_get_exact_fractional_coverage() {
+        // A hard edge at a fractional coordinate must split the partial pixel by
+        // the exact length inside the shape, not snap to the nearest one.
+        for frac in [0.0f32, 0.25, 0.5, 0.75] {
+            let i = inst(0.0, [10.0 + frac, 8.0 + frac, 20.0, 16.0]);
+            let px = render_sized(&i, 48, 32, false, PerfProfile::Full);
+            let a = |x: usize, y: usize| px[y * 48 + x].to_le_bytes()[3];
+            let left = alpha_to_u8(1.0 - frac);
+            let right = alpha_to_u8(frac);
+            assert_eq!(a(10, 14), left, "left edge, frac {frac}");
+            assert_eq!(a(9, 14), 0, "before the left edge, frac {frac}");
+            assert_eq!(a(11, 14), 255, "inside the left edge, frac {frac}");
+            assert_eq!(a(29, 14), 255, "inside the right edge, frac {frac}");
+            assert_eq!(a(30, 14), right, "right edge, frac {frac}");
+            assert_eq!(a(31, 14), 0, "past the right edge, frac {frac}");
+            assert_eq!(a(20, 8), left, "top edge, frac {frac}");
+            assert_eq!(a(20, 7), 0, "above the top edge, frac {frac}");
+            assert_eq!(a(20, 9), 255, "inside the top edge, frac {frac}");
+            assert_eq!(a(20, 23), 255, "inside the bottom edge, frac {frac}");
+            assert_eq!(a(20, 24), right, "bottom edge, frac {frac}");
+            assert_eq!(a(20, 25), 0, "below the bottom edge, frac {frac}");
+
+            // A rounded card's straight edge is the same SDF, so it keeps the
+            // exact coverage too; only the corner bands use the radius.
+            let mut rounded = inst(0.0, [10.0 + frac, 8.0, 20.0, 16.0]);
+            rounded.radii = [4.0; 4];
+            let px = render_sized(&rounded, 48, 32, false, PerfProfile::Full);
+            let a = |x: usize, y: usize| px[y * 48 + x].to_le_bytes()[3];
+            assert_eq!(a(10, 16), left, "rounded left edge, frac {frac}");
+            assert_eq!(a(9, 16), 0, "outside the rounded edge, frac {frac}");
+            assert_eq!(a(11, 16), 255, "inside the rounded edge, frac {frac}");
+        }
+    }
+
+    #[test]
+    fn one_pixel_border_stays_one_pixel() {
+        let mut i = inst(0.0, [10.0, 10.0, 24.0, 18.0]);
+        i.params[0] = 1.0;
+        i.fill = [1.0, 0.0, 0.0, 1.0];
+        i.border = [0.0, 0.0, 1.0, 1.0];
+        let px = render_sized(&i, 48, 40, false, PerfProfile::Full);
+        let p = |x: usize, y: usize| px[y * 48 + x].to_le_bytes();
+        let blue = [255, 0, 0, 255];
+        let red = [0, 0, 255, 255];
+        assert_eq!(p(20, 10), blue, "top border row");
+        assert_eq!(p(20, 11), red, "fill below the top border");
+        assert_eq!(p(20, 9), [0, 0, 0, 0], "above the top border");
+        assert_eq!(p(20, 27), blue, "bottom border row");
+        assert_eq!(p(20, 26), red, "fill above the bottom border");
+        assert_eq!(p(20, 28), [0, 0, 0, 0], "below the bottom border");
+        assert_eq!(p(10, 20), blue, "left border column");
+        assert_eq!(p(11, 20), red, "fill right of the left border");
+        assert_eq!(p(33, 20), blue, "right border column");
+        assert_eq!(p(32, 20), red, "fill left of the right border");
+
+        // Fractional geometry: the border is still one pixel of total weight, split
+        // across the two rows it straddles. No row is a second solid border row.
+        let mut i = inst(0.0, [10.25, 10.25, 24.0, 18.0]);
+        i.params[0] = 1.0;
+        i.fill = [1.0, 0.0, 0.0, 1.0];
+        i.border = [0.0, 0.0, 1.0, 1.0];
+        let px = render_sized(&i, 48, 40, false, PerfProfile::Full);
+        let p = |x: usize, y: usize| px[y * 48 + x].to_le_bytes();
+        let lin = crate::lut::lin_to_srgb_byte;
+        let top = p(20, 10);
+        assert_eq!(top[3], alpha_to_u8(0.75), "partial border row");
+        assert_eq!(top[0], lin(0.75), "partial border row is 3/4 border");
+        assert!(top[3] < 255, "the border must not become two solid rows");
+        let split = p(20, 11);
+        assert_eq!(split[3], 255, "fully covered row");
+        assert_eq!(split[0], lin(0.25), "1/4 border on the second row");
+        assert_eq!(split[2], lin(0.75), "3/4 fill on the second row");
+        assert_eq!(p(20, 12), [0, 0, 255, 255], "pure fill after the border");
+        assert_eq!(p(20, 9), [0, 0, 0, 0], "nothing above the border");
+
+        // Gamma frames split the same pixel without re-encoding: the channels
+        // scale as authored bytes. A transfer function here would read ~0xBC.
+        let mut i = inst(0.0, [10.25, 10.25, 24.0, 18.0]);
+        i.params[0] = 1.0;
+        i.fill = [0.1, 0.2, 0.3, 1.0];
+        i.border = [0.75, 0.25, 0.5, 1.0];
+        let px = render_sized(&i, 48, 40, true, PerfProfile::Full);
+        let p = |x: usize, y: usize| px[y * 48 + x].to_le_bytes();
+        let row10 = p(20, 10);
+        assert_eq!(row10[3], alpha_to_u8(0.75), "gamma partial border row");
+        assert_eq!(row10[0], alpha_to_u8(0.5 * 0.75), "gamma border blue");
+        assert_eq!(row10[1], alpha_to_u8(0.25 * 0.75), "gamma border green");
+        assert_eq!(row10[2], alpha_to_u8(0.75 * 0.75), "gamma border red");
+        let row11 = p(20, 11);
+        assert_eq!(row11[3], 255, "gamma full row");
+        assert_eq!(row11[0], alpha_to_u8(0.3 * 0.75 + 0.5 * 0.25), "gamma split blue");
+        assert_eq!(row11[1], alpha_to_u8(0.2 * 0.75 + 0.25 * 0.25), "gamma split green");
+        assert_eq!(row11[2], alpha_to_u8(0.1 * 0.75 + 0.75 * 0.25), "gamma split red");
+    }
+
+    #[test]
+    fn vertical_gradient_hits_both_stops_without_a_visible_jump() {
+        let top = [0x10u8, 0x22, 0x36];
+        let bottom = [0x30u8, 0x46, 0x58];
+        let c = |v: [u8; 3]| [v[0] as f32 / 255.0, v[1] as f32 / 255.0, v[2] as f32 / 255.0, 1.0];
+        let mut i = inst(4.0, [4.0, 4.0, 12.0, 200.0]);
+        i.fill = c(top);
+        i.uv = c(bottom);
+        let px = render_sized(&i, 24, 216, true, PerfProfile::Full);
+        let row = |y: usize| {
+            let b = px[y * 24 + 10].to_le_bytes();
+            [b[2], b[1], b[0]]
+        };
+        assert_eq!(row(4), top, "first gradient row is the authored top stop");
+        assert_eq!(row(203), bottom, "last gradient row is the authored bottom stop");
+        let mut prev = row(4);
+        for y in 5..=203 {
+            let next = row(y);
+            for (k, (p, n)) in prev.iter().zip(next.iter()).enumerate() {
+                let step = i32::from(*n) - i32::from(*p);
+                assert!((0..=1).contains(&step), "row {y} channel {k}: {prev:?} -> {next:?}");
+            }
+            prev = next;
+        }
+
+        // A full black-to-white ramp over 200 rows cannot step by less than
+        // ceil(255 / 199) = 2; the quantization bound is the banding guarantee.
+        let mut full = inst(4.0, [4.0, 4.0, 12.0, 200.0]);
+        full.fill = [0.0, 0.0, 0.0, 1.0];
+        full.uv = [1.0, 1.0, 1.0, 1.0];
+        let px = render_sized(&full, 24, 216, true, PerfProfile::Full);
+        let row = |y: usize| {
+            let b = px[y * 24 + 10].to_le_bytes();
+            [b[2], b[1], b[0]]
+        };
+        assert_eq!(row(4), [0, 0, 0]);
+        assert_eq!(row(203), [255, 255, 255]);
+        let mut prev = row(4);
+        for y in 5..=203 {
+            let next = row(y);
+            for (k, (p, n)) in prev.iter().zip(next.iter()).enumerate() {
+                assert!(n.abs_diff(*p) <= 2, "row {y} channel {k}: {prev:?} -> {next:?}");
+            }
+            prev = next;
+        }
+    }
+
+    #[test]
+    fn plain_shapes_still_take_their_fast_paths() {
+        let mut px = vec![0u32; 64 * 64];
+        let mut t = Target { pixels: &mut px, width: 64, height: 64, ox: 0, oy: 0, dirty: None };
+        let bounds = |i: &SoftInstance, t: &Target<'_>| {
+            let Some(b) = local_bounds(t, instance_bounds_abs(i)) else { panic!("no bounds") };
+            b
+        };
+        let flat = inst(0.0, [4.0, 4.0, 20.0, 16.0]);
+        let b = bounds(&flat, &t);
+        assert!(rect_fast_path(&flat, &mut t, b, false));
+        let mut card = flat;
+        card.radii = [4.0; 4];
+        let b = bounds(&card, &t);
+        assert!(rounded_rect_fast_path(&card, &mut t, b, false));
+        let mut framed = flat;
+        framed.params[0] = 1.0;
+        framed.border = [0.0, 0.0, 1.0, 1.0];
+        let b = bounds(&framed, &t);
+        assert!(bordered_rect_fast_path(&framed, &mut t, b, false));
+        let grad = inst(4.0, [4.0, 4.0, 20.0, 40.0]);
+        let b = bounds(&grad, &t);
+        assert!(gradient_fast_path(&grad, &mut t, b, true));
+    }
+
+    #[test]
+    fn shadow_edge_is_continuous_and_full_strength() {
+        let half = [100.0, 100.0];
+        let sigma = 4.0;
+        for (profile, n) in [(PerfProfile::Full, 4usize), (PerfProfile::Balanced, 2)] {
+            let w = shadow_weight_sum(n, sigma);
+            let inside = shadow_cov([0.0, 0.0], half, sigma, 0.0, n, profile, w);
+            assert!((inside - 1.0).abs() < 1e-4, "{profile:?} interior {inside}");
+            let edge = shadow_cov([half[0], 0.0], half, sigma, 0.0, n, profile, w);
+            assert!((edge - 0.5).abs() < 0.01, "{profile:?} edge {edge}");
+            // Cross the far-inside early-exit boundary: it must not step.
+            let boundary = half[1] - 6.0 * sigma;
+            let mut prev = shadow_cov([0.0, boundary - 1.0], half, sigma, 0.0, n, profile, w);
+            assert!(prev > 0.99, "{profile:?} {prev}");
+            for k in 1..=16 {
+                let y = boundary - 1.0 + k as f32 * 0.25;
+                let v = shadow_cov([0.0, y], half, sigma, 0.0, n, profile, w);
+                assert!((v - prev).abs() < 1e-3, "{profile:?} step at y={y}: {prev} -> {v}");
+                prev = v;
+            }
+        }
+        // Retro draws a flat, deliberately lighter plate; it must not inherit the
+        // full-strength far-inside exit.
+        let retro = shadow_cov([0.0, 0.0], [100.0, 100.0], sigma, 0.0, 0, PerfProfile::Retro, 0.0);
+        assert!((retro - 0.28).abs() < 1e-6, "retro plateau {retro}");
+    }
+
+    #[test]
+    fn balanced_shadow_has_no_plateau_line() {
+        let mut i = inst(1.0, [20.0, 20.0, 200.0, 200.0]);
+        i.params[2] = 4.0;
+        i.fill = [0.0, 0.0, 0.0, 0.5];
+        let px = render_sized(&i, 240, 240, false, PerfProfile::Balanced);
+        let a = |y: usize| px[y * 240 + 120].to_le_bytes()[3];
+        // The edge sits between rows 19 and 20: their coverages are 0.55 and
+        // 0.45 and must sum to the full fill alpha. A light window mass reads 99.
+        let straddle = i32::from(a(19)) + i32::from(a(20));
+        assert!((straddle - 128).abs() <= 2, "edge alpha pair {straddle}");
+        // 6 sigma inside, the early exit used to jump from 99 to 127.
+        let mut prev = a(35);
+        for y in 36..=70 {
+            let v = a(y);
+            assert!(v.abs_diff(prev) <= 1, "plateau step at y={y}: {prev} -> {v}");
+            prev = v;
+        }
+        assert!(prev >= 127, "interior alpha {prev}");
     }
 }

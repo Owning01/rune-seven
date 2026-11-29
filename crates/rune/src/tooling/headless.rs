@@ -181,7 +181,12 @@ pub(crate) fn headless_configured<S: 'static>(mut app: crate::app::App<S>, args:
         (ov, ui)
     });
     #[cfg(feature = "software-backend")]
-    let mut soft_renderer = use_software.then(|| rune_soft::SoftRenderer::new(crate::gpu::backend::perf_profile()));
+    let mut soft_renderer = use_software.then(|| {
+        let mut renderer = rune_soft::SoftRenderer::new(crate::gpu::backend::perf_profile());
+        // Same colour space as the GPU path below: gamma frames carry sRGB fills.
+        renderer.set_srgb_blend(srgb_blend);
+        renderer
+    });
     let init_ms = t0.elapsed().as_secs_f64() * 1000.0;
 
     let mut trace = args.trace.as_ref().map(|p| {

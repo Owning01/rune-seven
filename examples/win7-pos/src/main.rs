@@ -1,19 +1,26 @@
 //! Punto de venta rápido para Windows 7 SP1 y equipos viejos.
 //!
-//! Una ventana borderless de 960×600 con barra de título nativa, catálogo
-//! determinista de 500 productos, ticket, descuento y cambio de perfil de
-//! renderizado en vivo. El layout de la lista es O(1): cada frame construye
-//! 14 filas como máximo, con independencia del tamaño del catálogo.
+//! Una ventana borderless de 960×680 con barra de título nativa, catálogo determinista de 500
+//! productos, ticket, descuento y cambio de perfil de renderizado en vivo. El layout de la
+//! lista es O(1): cada frame construye 14 filas como máximo, con independencia del tamaño del
+//! catálogo.
+//!
+//! Ergonomía de caja: todo lo que se repite tiene atajo, y cada acción deja una línea de
+//! feedback en el ticket y en la barra de estado.
+//!
+//! - `F2` agrega el primero de la página · `F3` quita una unidad del último
+//! - `F4` limpia el ticket · `F5` cobra · `F6` descuento · `F7` tema
+//! - `Esc` limpia la búsqueda y el filtro de categoría · `Enter` cobra (botón por defecto)
 //!
 //! Verificación headless:
 //! `win7-pos.exe --snap pos-filled.png --scene filled --scale 1` y `--scene retro`.
 
 use rune::tok::motion;
 use rune::{
-    AppSpec, Color, Cx, El, PerfProfile, ScrollSpec, TextEdit, TextStyle, Tx, WindowOptions, col,
-    el, row, text, text_input,
+    AppSpec, Color, Cx, El, Key, KeyEvent, PerfProfile, ScrollSpec, TextEdit, TextStyle, Tx,
+    WindowOptions, col, el, row, text, text_input,
 };
-use rune_kit::{Kit, StatCard, StatusBar, WindowTitlebar};
+use rune_kit::{Keybind, Kit, StatCard, StatusBar, WindowTitlebar};
 
 const WINDOW: (f32, f32) = (960.0, 680.0);
 const ROWS: usize = 14;
@@ -132,6 +139,8 @@ struct State {
     shadows: bool,
     sales: u32,
     dark: bool,
+    /// Lo último que hizo la cajera, para la línea de feedback del ticket.
+    last_action: String,
 }
 
 impl Default for State {
@@ -152,6 +161,7 @@ impl Default for State {
             shadows: true,
             sales: 0,
             dark: false,
+            last_action: String::new(),
         }
     }
 }
@@ -192,6 +202,33 @@ impl State {
         } else {
             self.cart.push(TicketLine { index, qty: 1 });
         }
+        self.last_action = format!("+1 {}", self.catalog[index as usize].name);
+    }
+
+    /// Agrega el primer producto de la página visible: el gesto de caja más repetido.
+    fn add_first_visible(&mut self) {
+        let start = self.page * ROWS;
+        match self.filtered.get(start).copied() {
+            Some(index) => {
+                let name = self.catalog[index as usize].name.clone();
+                self.add(index);
+                self.last_action = format!("Agregado: {name}");
+            }
+            None => self.last_action = "Sin resultados: ajuste la búsqueda".to_owned(),
+        }
+    }
+
+    /// Quita una unidad del último ítem del ticket.
+    fn remove_last(&mut self) {
+        let Some(line) = self.cart.last() else {
+            self.last_action = "El ticket está vacío".to_owned();
+            return;
+        };
+        let index = line.index;
+        let qty = line.qty;
+        let name = self.catalog[index as usize].name.clone();
+        self.change_qty(index, -1);
+        self.last_action = if qty > 1 { format!("−1 {name}") } else { format!("Quitado: {name}") };
     }
 
     fn change_qty(&mut self, index: u16, delta: i32) {
@@ -222,11 +259,44 @@ impl State {
         if self.discount { subtotal * 9 / 10 } else { subtotal }
     }
 
-    fn checkout(&mut self) {
-        if !self.cart.is_empty() {
-            self.sales += 1;
-            self.cart.clear();
+    /// Limpia el ticket. Sin ítems no hay venta ni acción: la caja lo dice.
+    fn clear(&mut self) {
+        if self.cart.is_empty() {
+            self.last_action = "El ticket ya está vacío".to_owned();
+            return;
         }
+        let count = self.item_count();
+        self.cart.clear();
+        self.last_action = format!("Ticket limpiado · {count} ítems");
+    }
+
+    fn checkout(&mut self) {
+        if self.cart.is_empty() {
+            self.last_action = "Nada que cobrar".to_owned();
+            return;
+        }
+        let total = money(self.total());
+        let count = self.item_count();
+        self.sales += 1;
+        self.cart.clear();
+        self.last_action = format!("Cobrado {total} · {count} ítems");
+    }
+
+    /// Esc: vuelve al catálogo completo.
+    fn clear_search(&mut self) {
+        if self.search.text.is_empty() && self.category.is_none() {
+            return;
+        }
+        self.search.text.clear();
+        self.last_query.clear();
+        self.set_category(None);
+        self.last_action = "Búsqueda limpia".to_owned();
+    }
+
+    fn toggle_discount_flag(&mut self) {
+        self.discount = !self.discount;
+        self.last_action =
+            if self.discount { "Descuento 10% activo" } else { "Descuento 10% anulado" }.to_owned();
     }
 
     fn page_count(&self) -> usize {
@@ -244,6 +314,25 @@ fn profile_name(profile: PerfProfile) -> &'static str {
         PerfProfile::Balanced => "Balanced",
         PerfProfile::Retro => "Retro",
     }
+}
+
+/// Atajos de caja. `AppSpec::on_key` los recibe cuando ningún control enfocado tomó la
+/// tecla: las letras siguen entrando al buscador y F2..F7 funcionan siempre.
+fn shortcuts(state: &mut State, ev: &KeyEvent, _tx: &mut Tx) -> bool {
+    match &ev.key {
+        Key::Function(2) => state.add_first_visible(),
+        Key::Function(3) => state.remove_last(),
+        Key::Function(4) => state.clear(),
+        Key::Function(5) => state.checkout(),
+        Key::Function(6) => state.toggle_discount_flag(),
+        Key::Function(7) => {
+            state.dark = !state.dark;
+            state.last_action = if state.dark { "Tema oscuro" } else { "Tema claro" }.to_owned();
+        }
+        Key::Escape => state.clear_search(),
+        _ => return false,
+    }
+    true
 }
 
 /// Reacciona a la búsqueda sin reconstruir el catálogo ni recorrerlo en el view.
@@ -322,25 +411,23 @@ fn toggle_shadows(state: &mut State) {
     state.shadows = !state.shadows;
 }
 
-fn toggle_discount(state: &mut State) {
-    state.discount = !state.discount;
-}
-
 fn toggle_theme(state: &mut State) {
     state.dark = !state.dark;
 }
 
 fn top_bar(state: &State, k: &Kit, animated: bool) -> El {
-    row().key("topbar").h(96.0).px(16.0).gap(10.0).center_y()
+    // Anchos fijos sumados a mano: con 960 pt la fila entra con margen y los
+    // interruptores de calidad nunca se salen del borde derecho.
+    row().key("topbar").h(96.0).px(16.0).gap(8.0).center_y()
         .fill(k.c.bg_base).border(1.0, k.c.border_muted)
         .child(
-            col().w(150.0).gap(2.0)
+            col().w(126.0).gap(2.0)
                 .child(text("Punto de Venta").font(k.ty.ui_medium).color(k.c.text_base))
                 .child(text("Rune · CPU + GDI").font(k.ty.small).color(k.c.text_muted)),
         )
-        .child(kpi("Catálogo", state.catalog.len().to_string(), 150.0, k))
-        .child(kpi("Ítems en ticket", state.item_count().to_string(), 150.0, k))
-        .child(kpi("Total", money(state.total()), 160.0, k))
+        .child(kpi("Catálogo", state.catalog.len().to_string(), 138.0, k))
+        .child(kpi("Ítems en ticket", state.item_count().to_string(), 138.0, k))
+        .child(kpi("Total", money(state.total()), 146.0, k))
         .child(el().grow(1.0))
         .child(
             row().key("quality").gap(4.0).center_y()
@@ -406,7 +493,7 @@ fn product_row(
     // Cobalto de alto contraste (WCAG AA) sobre blanco en el botón de alta.
     let mut add = el().key(format!("add-{index}")).role("button")
         .label(format!("Agregar {}", product.name)).focusable(true)
-        .w(74.0).h(20.0).radius(4.0).center().fill(k.c.bg_accent)
+        .w(78.0).h(20.0).radius(4.0).center().fill(k.c.bg_accent)
         .on_press(move |state: &mut State| state.add(index));
     if animated {
         add = add.motion(motion::SNAPPY);
@@ -474,8 +561,11 @@ fn catalog_panel(
         ));
     }
 
+    // La caja la dibuja el elemento: borde, fondo y relleno, como un campo Win7.
     let search = text_input(&state.search, k.ty.ui)
         .key("search").single_line().h(28.0).grow(1.0).shrink()
+        .px(8.0).radius(k.radius.sm).fill(k.c.bg_base).border(1.0, k.c.border_base)
+        .focus_ring(2.0, 1.0, k.c.border_focus)
         .placeholder("Buscar SKU o nombre…".to_owned(), k.c.text_muted)
         .color(k.c.text_base).caret(k.c.bg_accent, k.c.layer_03)
         .on_edit(|state: &mut State| &mut state.search);
@@ -503,13 +593,13 @@ fn catalog_panel(
             .child(text("Producto").font(k.ty.small).grow(1.0).color(k.c.text_muted))
             .child(text("Categoría").font(k.ty.small).w(74.0).color(k.c.text_muted))
             .child(text("Precio").font(k.ty.small).w(64.0).color(k.c.text_muted))
-            .child(el().w(74.0)))
+            .child(el().w(78.0)))
         .child(list)
         .child(row().key("pager").h(24.0).gap(8.0).center_y()
             .child(pager_button("Anterior", "page-prev", state.page > 0, k, animated, page_prev))
             .child(pager_button("Siguiente", "page-next", state.page + 1 < pages, k, animated, page_next))
             .child(text(format!(
-                "Página {} de {} · {} resultados",
+                "Página {} de {} · {} resultados · F2 agrega el primero",
                 state.page + 1, pages, state.filtered.len()
             )).font(k.ty.small).grow(1.0).color(k.c.text_muted)))
         .child(row().key("catalog-footer").h(22.0).gap(8.0).center_y()
@@ -536,7 +626,7 @@ fn quantity_button(
         format!("qty-inc-{index}")
     };
     let mut button = el().key(key).role("button").label(label).focusable(true)
-        .w(24.0).h(24.0).radius(5.0).center()
+        .w(26.0).h(26.0).radius(5.0).center()
         .fill(if delta < 0 { k.c.layer_03 } else { k.c.bg_accent })
         .border(1.0, k.c.border_base)
         .focus_ring(2.0, 2.5, k.c.border_focus)
@@ -554,11 +644,14 @@ fn ticket_panel(
     animated: bool,
     shadows: bool,
 ) -> El {
+    let empty = state.cart.is_empty();
     let mut lines = col().key("ticket-lines").gap(6.0);
-    if state.cart.is_empty() {
+    if empty {
         lines = lines.child(
-            text("Ticket vacío · agregue productos desde el catálogo")
-                .font(k.ty.ui).color(k.c.text_muted),
+            col().key("ticket-empty").gap(4.0)
+                .child(text("Ticket vacío").font(k.ty.ui_medium).color(k.c.text_muted))
+                .child(text("F2 agrega el primero de la página · Enter cobra")
+                    .font(k.ty.small).color(k.c.text_faint)),
         );
     }
     for line in &state.cart {
@@ -576,31 +669,56 @@ fn ticket_panel(
         );
     }
 
+    let feedback_ink = if state.last_action.is_empty() { k.c.text_faint } else { k.c.success.icon };
+    let feedback = if state.last_action.is_empty() {
+        "Listo para vender".to_owned()
+    } else {
+        state.last_action.clone()
+    };
+
     let subtotal = row().key("subtotal").h(20.0).gap(8.0).center_y()
         .child(text("Subtotal").font(k.ty.ui).grow(1.0).color(k.c.text_muted))
         .child(text(money(state.subtotal())).font(k.ty.ui).color(k.c.text_base));
 
     let discount = row().key("discount-row").gap(8.0).center_y()
         .child(text("Descuento 10%").font(k.ty.ui).grow(1.0).color(k.c.text_base))
-        .child(toggle("Sí", "discount", state.discount, k, animated, toggle_discount));
+        .child(toggle("Sí", "discount", state.discount, k, animated, |s: &mut State| {
+            s.toggle_discount_flag();
+        }));
 
     let total = row().key("total-row").h(46.0).gap(8.0).center_y()
         .child(text("Total").font(k.ty.ui_medium).grow(1.0).color(k.c.text_base))
-        .child(text(money(state.total())).font(TOTAL_VALUE).color(k.c.bg_accent));
+        .child(text(money(state.total())).font(TOTAL_VALUE)
+            .color(if empty { k.c.text_muted } else { k.c.bg_accent }));
 
-    let mut checkout = el().key("checkout").role("button").label("Cobrar").focusable(true)
-        .h(34.0).w_full().radius(k.radius.md).center()
-        .fill(k.c.bg_accent)
+    // Con el ticket vacío, Cobrar y Limpiar se ven apagados y no responden: el estado del
+    // ticket es evidente sin leer el mensaje.
+    let mut clear = el().key("clear-cart").role("button").label("Limpiar ticket")
+        .focusable(!empty)
+        .w(104.0).h(38.0).radius(k.radius.md).center()
+        .fill(k.c.layer_03)
+        .border(1.0, k.c.border_base)
         .focus_ring(2.0, 2.5, k.c.border_focus)
-        .on_press(|state: &mut State| state.checkout());
-    if animated {
-        checkout = checkout.motion(motion::SNAPPY);
+        .child(text("Limpiar").font(k.ty.ui_medium).color(k.c.text_muted));
+    if !empty {
+        clear = k.interactive(clear.on_press(|state: &mut State| state.clear()));
     }
-    let checkout = k.interactive_with(
-        checkout.child(text("Cobrar").font(k.ty.ui_medium).color(k.c.text_inverse)),
-        k.c.contrast_hover,
-        k.c.contrast_pressed,
-    );
+
+    let mut checkout = el().key("checkout").role("button").label("Cobrar")
+        .focusable(!empty)
+        .h(38.0).w_full().radius(k.radius.md).center()
+        .fill(if empty { k.c.layer_03 } else { k.c.bg_accent })
+        .focus_ring(2.0, 2.5, k.c.border_focus)
+        .default_button()
+        .child(text("Cobrar").font(k.ty.ui_medium)
+            .color(if empty { k.c.text_muted } else { k.c.text_inverse }));
+    if !empty {
+        checkout = k.interactive_with(
+            checkout.on_press(|state: &mut State| state.checkout()),
+            k.c.contrast_hover,
+            k.c.contrast_pressed,
+        );
+    }
 
     let mut panel = col().key("ticket").h_full().grow(1.0).padding(12.0).gap(10.0)
         .fill(k.c.bg_base).border(1.0, k.c.border_base)
@@ -608,13 +726,40 @@ fn ticket_panel(
             .child(text("Ticket actual").font(k.ty.ui_medium).grow(1.0).color(k.c.text_base))
             .child(text(format!("Ventas: {}", state.sales))
                 .font(k.ty.small).color(k.c.text_muted)))
+        .child(row().h(16.0).gap(6.0).center_y()
+            .child(text(feedback).key("ticket-feedback").font(k.ty.small).color(feedback_ink)))
         .child(lines.scroll(ScrollSpec { stick_bottom: false }).grow(1.0).shrink().min_h(0.0))
         .child(subtotal)
         .child(discount)
         .child(total)
-        .child(checkout);
+        .child(row().key("ticket-actions").gap(8.0)
+            .child(clear)
+            .child(checkout.grow(1.0)));
     panel = maybe_shadow(panel, shadows, k);
     panel
+}
+
+/// Tecla y etiqueta de un atajo, para la barra de estado.
+fn shortcut_hint(keys: &[&str], label: &'static str, k: &Kit) -> El {
+    row().gap(4.0).center_y()
+        .child(Keybind::new(keys).build(k))
+        .child(text(label).font(k.ty.small).color(k.c.text_muted))
+}
+
+fn status_bar(state: &State, k: &Kit) -> El {
+    StatusBar::new()
+        .left(format!(
+            "Perfil: {} · Ventas: {} · {} en ticket",
+            profile_name(state.profile),
+            state.sales,
+            state.item_count()
+        ))
+        .badge("Win7 SP1", k.c.info)
+        .child(shortcut_hint(&["F2"], "Agregar", k))
+        .child(shortcut_hint(&["F4"], "Limpiar", k))
+        .child(shortcut_hint(&["F5"], "Cobrar", k))
+        .right("CPU + GDI · 96 DPI")
+        .build(k)
 }
 
 fn view(state: &State, _cx: &mut Cx<State>) -> El {
@@ -631,18 +776,7 @@ fn view(state: &State, _cx: &mut Cx<State>) -> El {
         .child(row().key("body").grow(1.0).shrink().min_h(0.0).gap(10.0).px(12.0).pb(12.0)
             .child(catalog_panel(state, &k, animated, shadows))
             .child(ticket_panel(state, &k, animated, shadows)))
-        .child(
-            StatusBar::new()
-                .left(format!(
-                    "Perfil: {} · Ventas: {} · {} en ticket",
-                    profile_name(state.profile),
-                    state.sales,
-                    state.item_count()
-                ))
-                .badge("Win7 SP1", k.c.info)
-                .right("Rune · CPU + GDI · 96 DPI")
-                .build(&k),
-        )
+        .child(status_bar(state, &k))
 }
 
 /// Escenas headless para `--snap`: carrito cargado, modo retro y tema oscuro.
@@ -681,6 +815,7 @@ fn main() {
     let spec = AppSpec {
         scenes: SCENES,
         poll: Some(poll),
+        on_key: Some(shortcuts),
         ..AppSpec::new("Rune POS Win7", WINDOW, State::default, view)
     };
     // El selector en vivo controla movimiento y sombras; el perfil del rasterizador se fija
@@ -698,14 +833,25 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rune::{Env, Runtime};
+    use rune::{Env, Mods, Runtime};
+
+    /// Las claves que deben caber enteras en la ventana, en las dos apariencias.
+    const LAYOUT_KEYS: &[&str] = &[
+        "win-titlebar", "topbar", "quality", "toggle-anim", "toggle-shadow",
+        "body", "catalog", "filter-bar", "search", "product-rows",
+        "table-head", "pager", "catalog-footer",
+        "ticket", "ticket-title", "ticket-feedback", "ticket-lines", "subtotal",
+        "discount-row", "total-row", "ticket-actions", "clear-cart", "checkout",
+        "status-bar", "left", "right",
+    ];
 
     fn new_runtime(mut state: State) -> Runtime<State> {
         // Sin animaciones de entrada, los botones son pickables en el primer frame.
         state.animations = false;
         state.shadows = false;
-        let env = Env { system_dark: false, scale: 1.0 };
+        let env = Env { system_dark: state.dark, scale: 1.0 };
         let mut runtime = Runtime::new(state, view, WINDOW, env);
+        runtime.on_key = Some(shortcuts);
         runtime.frame(0.0);
         runtime
     }
@@ -721,6 +867,22 @@ mod tests {
             }
             None => panic!("No aparece el elemento key={key}"),
         }
+    }
+
+    fn press_key(runtime: &mut Runtime<State>, key: Key) {
+        runtime.key(KeyEvent { key, mods: Mods::default() });
+        for _ in 0..4 {
+            runtime.frame(1.0 / 60.0);
+        }
+    }
+
+    fn text_of(runtime: &Runtime<State>, key: &str) -> String {
+        runtime
+            .elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some(key))
+            .and_then(|e| e.text)
+            .unwrap_or_default()
     }
 
     #[test]
@@ -781,6 +943,127 @@ mod tests {
         assert_eq!(runtime.state.item_count(), 0);
         assert_eq!(runtime.state.sales, 1);
         assert_eq!(runtime.state.total(), 0);
+        assert!(runtime.state.last_action.starts_with("Cobrado"), "{}", runtime.state.last_action);
+    }
+
+    #[test]
+    fn keyboard_shortcuts_drive_the_register() {
+        let mut runtime = new_runtime(State::default());
+        assert!(runtime.state.cart.is_empty());
+
+        press_key(&mut runtime, Key::Function(2));
+        assert_eq!(runtime.state.item_count(), 1);
+        assert!(runtime.state.last_action.contains("Agregado"));
+        press_key(&mut runtime, Key::Function(2));
+        assert_eq!(runtime.state.item_count(), 2);
+
+        press_key(&mut runtime, Key::Function(3));
+        assert_eq!(runtime.state.item_count(), 1);
+        assert!(runtime.state.cart.iter().all(|line| line.qty >= 1));
+
+        press_key(&mut runtime, Key::Function(4));
+        assert!(runtime.state.cart.is_empty());
+        assert!(runtime.state.last_action.contains("limpiado"), "{}", runtime.state.last_action);
+
+        press_key(&mut runtime, Key::Function(2));
+        press_key(&mut runtime, Key::Function(6));
+        assert!(runtime.state.discount);
+        press_key(&mut runtime, Key::Function(5));
+        assert_eq!(runtime.state.sales, 1);
+        assert!(runtime.state.last_action.starts_with("Cobrado"));
+
+        press_key(&mut runtime, Key::Function(7));
+        assert!(runtime.state.dark);
+        press_key(&mut runtime, Key::Function(7));
+        assert!(!runtime.state.dark);
+    }
+
+    #[test]
+    fn escape_clears_the_search_and_the_category() {
+        let mut runtime = new_runtime(State::default());
+        press(&mut runtime, "chip-bebidas");
+        runtime.state.search.text = "Agua".to_owned();
+        runtime.state.refresh();
+        runtime.frame(0.0);
+        assert!(runtime.state.filtered.len() < 500);
+
+        press_key(&mut runtime, Key::Escape);
+        assert!(runtime.state.search.text.is_empty());
+        assert_eq!(runtime.state.category, None);
+        assert_eq!(runtime.state.filtered.len(), 500);
+        assert_eq!(runtime.state.last_action, "Búsqueda limpia");
+    }
+
+    #[test]
+    fn checkout_and_clear_are_disabled_until_the_ticket_has_lines() {
+        let mut runtime = new_runtime(State::default());
+        press(&mut runtime, "checkout");
+        assert_eq!(runtime.state.sales, 0, "cobrar sin ítems no registra una venta");
+        assert!(runtime.state.last_action.is_empty(), "un botón apagado no deja feedback");
+
+        press(&mut runtime, "clear-cart");
+        assert!(runtime.state.cart.is_empty());
+
+        press(&mut runtime, "add-0");
+        press(&mut runtime, "clear-cart");
+        assert!(runtime.state.cart.is_empty());
+        assert!(runtime.state.last_action.contains("limpiado"));
+
+        press(&mut runtime, "add-0");
+        press(&mut runtime, "checkout");
+        assert_eq!(runtime.state.sales, 1);
+        assert_eq!(runtime.state.item_count(), 0);
+    }
+
+    #[test]
+    fn ticket_feedback_and_status_bar_report_the_last_action() {
+        let mut runtime = new_runtime(State::default());
+        assert_eq!(text_of(&runtime, "ticket-feedback"), "Listo para vender");
+
+        press(&mut runtime, "add-1");
+        let name = runtime.state.catalog[1].name.clone();
+        assert!(text_of(&runtime, "ticket-feedback").contains(&name), "{}", text_of(&runtime, "ticket-feedback"));
+
+        assert!(text_of(&runtime, "left").contains("Ventas: 0"));
+        press(&mut runtime, "checkout");
+        assert!(text_of(&runtime, "ticket-feedback").starts_with("Cobrado"));
+        assert!(text_of(&runtime, "left").contains("Ventas: 1"));
+    }
+
+    #[test]
+    fn layout_fits_the_window_in_both_themes() {
+        for dark in [false, true] {
+            for filled_ticket in [false, true] {
+                let mut state = State { dark, ..State::default() };
+                if filled_ticket {
+                    filled(&mut state);
+                }
+                let runtime = new_runtime(state);
+                let elements = runtime.elements();
+                for key in LAYOUT_KEYS {
+                    let e = elements
+                        .iter()
+                        .find(|e| e.key.as_deref() == Some(*key))
+                        .unwrap_or_else(|| panic!("No aparece el elemento key={key}"));
+                    let [x, y, w, h] = e.rect;
+                    assert!(w > 0.0 && h > 0.0, "dark={dark} {key} mide {w}×{h}");
+                    let [vx, vy, vw, vh] = e.visible;
+                    assert!(
+                        (vx - x).abs() <= 0.5 && (vy - y).abs() <= 0.5
+                            && (vw - w).abs() <= 0.5 && (vh - h).abs() <= 0.5,
+                        "dark={dark} {key} está recortado: rect={:?} visible={:?}", e.rect, e.visible
+                    );
+                    assert!(
+                        x >= -0.5 && y >= -0.5 && x + w <= WINDOW.0 + 0.5 && y + h <= WINDOW.1 + 0.5,
+                        "dark={dark} {key} se sale de la ventana: {:?}", e.rect
+                    );
+                }
+                // El catálogo y el ticket reparten el ancho sin pisarse.
+                let catalog = runtime.find("catalog").unwrap();
+                let ticket = runtime.find("ticket").unwrap();
+                assert!(catalog.0 < ticket.0, "dark={dark}: el ticket va a la izquierda del catálogo");
+            }
+        }
     }
 
     #[test]

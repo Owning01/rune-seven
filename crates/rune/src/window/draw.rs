@@ -27,6 +27,10 @@ pub(super) fn paint_software<S: 'static>(rt: &Runtime<S>, gdi: &mut rune_soft::G
         .map(|page| rune_soft::ImagePageView { width: page.width, height: page.height, data: &page.data })
         .collect();
     let instances: &[rune_soft::SoftInstance] = bytemuck::cast_slice(&rt.instances);
+    // The runtime decides the frame's colour space (`App::srgb_blend`, `Tx::set_srgb_blend`):
+    // gamma frames carry sRGB-encoded premultiplied fills, linear ones carry linear fills. The
+    // rasterizer must encode or decode to match, or every colour lands one transfer off.
+    renderer.set_srgb_blend(rt.srgb_blend());
     let (width, height) = gdi.size();
     renderer.render_bgra(gdi.pixels_mut(), width, height, rt.clear_color(), instances, &glyphs, &images)
 }

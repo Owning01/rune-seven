@@ -1,5 +1,5 @@
 use super::*;
-use crate::text::{GlyphQuad, TextSystem};
+use crate::text::{ApplePipeline, GlyphQuad, TextSystem};
 use crate::tok::TextStyle;
 
 #[test]
@@ -8,6 +8,86 @@ fn the_default_is_on_on_macos_and_off_elsewhere() {
     assert_eq!(FontSmoothing::default(), want);
     assert_eq!(TextSystem::default().smoothing, want);
     assert_eq!(TextSystem::default().apple_pipeline(), want.pipeline());
+    // Windows has no CoreText to match, so its default fits small stems to the pixel grid.
+    assert_eq!(want.pipeline().stem, cfg!(windows), "{want:?} on {}", std::env::consts::OS);
+    assert!(!ApplePipeline::SMOOTHED.stem && !ApplePipeline::UNSMOOTHED.stem, "CoreText's own stages");
+}
+
+/// The first glyph of `text`'s mask: column coverage over its rows `rows` (fractions of the
+/// mask's height, from its top, as the atlas stores it), and its total ink.
+fn mask_columns(text: &mut TextSystem, glyph: &str, size: f32, pen: f32, rows: std::ops::Range<f32>) -> (Vec<f32>, f32) {
+    let mut q = Vec::new();
+    text.glyphs(glyph, TextStyle::new(size, 400.0), 1.0, [pen, 0.0], &mut q);
+    let g = *q.first().expect("a glyph");
+    let (ax, ay) = (g.atlas_uv()[0] as usize, g.atlas_uv()[1] as usize);
+    let (w, h) = (g.rect[2] as usize, g.rect[3] as usize);
+    let page = text.atlas.page_data(g.atlas_page()).expect("a glyph atlas page");
+    let at = |x: usize, y: usize| page[(ay + y) * crate::text::ATLAS_SIZE as usize + ax + x];
+    let (y0, y1) = ((h as f32 * rows.start) as usize, (h as f32 * rows.end) as usize);
+    let (y0, y1) = (y0.min(h - 1), y1.clamp(y0 + 1, h));
+    let columns = (0..w)
+        .map(|x| (y0..y1).map(|y| u32::from(at(x, y))).sum::<u32>() as f32 / (255 * (y1 - y0)) as f32)
+        .collect();
+    let mut ink = 0.0;
+    for y in 0..h {
+        for x in 0..w {
+            ink += f32::from(at(x, y)) / 255.0;
+        }
+    }
+    (columns, ink)
+}
+
+/// The Windows stage at 96 DPI: a thin stem's core covers a whole pixel column at every
+/// subpixel phase, where CoreText's pipeline leaves it split across two half-covered columns.
+/// The stage keeps the stem's weight (and adds at most its 1/8 px) instead of thinning it.
+#[test]
+fn the_stem_stage_fits_thin_stems_to_a_pixel_column() {
+    let mut text = TextSystem::default();
+    let phases = [0.0, 0.15, 0.3, 0.45, 0.6, 0.75, 0.9];
+    let (mut fitted, mut plain) = (0, 0);
+    for size in [11.0, 12.0, 13.0, 14.0] {
+        text.set_apple_pipeline(ApplePipeline::LEGIBLE);
+        let mut fitted_ink = 0.0;
+        for phase in phases {
+            let (columns, ink) = mask_columns(&mut text, "I", size, 20.0 + phase, 0.25..0.75);
+            let peak = columns.iter().copied().fold(0.0f32, f32::max);
+            assert!(peak >= 0.94, "I at {size} px, phase {phase}: the stem splits across columns: {columns:?}");
+            fitted_ink += ink;
+            fitted += 1;
+        }
+        text.set_apple_pipeline(ApplePipeline { stem: false, ..ApplePipeline::LEGIBLE });
+        let mut plain_ink = 0.0;
+        let mut peaks = Vec::new();
+        for phase in phases {
+            let (columns, ink) = mask_columns(&mut text, "I", size, 20.0 + phase, 0.25..0.75);
+            peaks.push(columns.iter().copied().fold(0.0f32, f32::max));
+            plain_ink += ink;
+            plain += 1;
+        }
+        assert!(peaks.iter().any(|&p| p < 0.9), "I at {size} px never splits without the stage: {peaks:?}");
+        let ratio = fitted_ink / plain_ink;
+        assert!((0.98..=1.3).contains(&ratio), "I at {size} px: fitted ink is {ratio} times the plain ink");
+    }
+    assert_eq!((fitted, plain), (28, 28), "every size and phase ran through both pipelines");
+}
+
+/// Every stem of a two- and a three-stem glyph gets its own whole column, so fitting the first
+/// doesn't leave the next split or crossed. Measured over the mask's lower rows, where every
+/// stem of these glyphs has its straight side: an arch's side is a straight line only for its
+/// lower three fifths, and above that its curve spreads the column.
+#[test]
+fn each_stem_of_a_glyph_lands_on_its_own_column() {
+    let mut text = TextSystem::default();
+    text.set_apple_pipeline(ApplePipeline::LEGIBLE);
+    for (glyph, stems) in [("H", 2), ("m", 3)] {
+        for size in [11.0, 12.0, 13.0, 14.0] {
+            for phase in [0.0, 0.3, 0.6] {
+                let (columns, _) = mask_columns(&mut text, glyph, size, 20.0 + phase, 0.55..0.85);
+                let whole = columns.iter().filter(|&&c| c >= 0.94).count();
+                assert!(whole >= stems, "{glyph} at {size} px, phase {phase}: {whole} whole columns, not {stems}: {columns:?}");
+            }
+        }
+    }
 }
 
 /// A pen that summed advances in a different order lands within f32 noise of the same 1/256 px
@@ -92,7 +172,7 @@ fn a_handler_switches_font_smoothing_at_run_time() {
     assert!(rt.update_if(|_, tx| { tx.set_font_smoothing(FontSmoothing::Off); false }), "a new mode asks for a frame");
     rt.frame(1.0 / 60.0);
     assert_eq!(rt.font_smoothing(), FontSmoothing::Off);
-    assert_eq!(rt.text.apple_pipeline(), crate::text::ApplePipeline::UNSMOOTHED);
+    assert_eq!(rt.text.apple_pipeline(), FontSmoothing::Off.pipeline(), "the platform's Off pipeline");
     assert!(rt.text.atlas.rasterized() > before.1, "Off rasterises its own glyphs");
     assert_ne!(glyphs(&rt), before.0, "and draws them");
     let srgb = rt.srgb_blend();

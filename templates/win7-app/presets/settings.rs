@@ -1,515 +1,173 @@
-//! Preset `settings`: panel de configuración con categorías, toggles y tema.
+//! Preset `settings`: panel de configuración completo, con persistencia real.
 //!
-//! Estructura, de arriba abajo:
-//! - `WindowTitlebar` con el tema claro/oscuro siempre a mano (`SegmentedControl`).
-//! - Sidebar de categorías (General, Apariencia, Dispositivos, Avanzado).
-//! - Panel de la categoría activa, con `Switch`, `RadioGroup` y `SegmentedControl`.
-//! - `StatusBar` con el resumen de opciones activas.
+//! Estructura:
+//! - `Win7WindowShell`: barra de título, contenido y barra de estado en un solo builder.
+//! - `SettingsPanel`: tema (claro/oscuro/sistema), 7 acentos, densidad, tamaño de texto,
+//!   una sección propia de la app y la sección de datos con la ruta de `prefs.cfg` y
+//!   "Restablecer todo".
+//! - Las preferencias se cargan de `%APPDATA%\mi-app-win7\prefs.cfg` al arrancar y se
+//!   guardan en cada cambio. Un archivo corrupto no rompe la app: cada clave inválida cae
+//!   a su valor de fábrica y las demás se conservan.
 //!
-//! Teclado: `1`..`4` cambian de categoría y `Ctrl+D` el tema. Sin `unwrap` en la app.
+//! Teclado: `Ctrl+D` alterna claro/oscuro, `1`/`2`/`3` eligen claro, oscuro y sistema.
 
 use rune::{
-    App, AppSpec, Color, Cx, El, Key, KeyEvent, PerfProfile, Tx, WindowOptions, col, row, text,
+    App, AppSpec, Cx, El, Key, KeyEvent, PerfProfile, ScrollSpec, Tx, WindowOptions, col,
 };
 use rune_kit::{
-    Button, ButtonVariant, Card, ControlSize, Kit, RadioGroup, RadioItem, SegmentedControl, StatusBar,
-    Switch, Win7Accent, WindowTitlebar,
+    AppStorage, SettingsChange, SettingsPanel, StatusBar, Switch, Theme, Win7Accent,
+    Win7WindowShell, WindowPrefs,
 };
 
-const WINDOW: (f32, f32) = (860.0, 560.0);
+const WINDOW: (f32, f32) = (880.0, 760.0);
 
 /// Acento del kit: `cobalt`, `emerald`, `amber`, `crimson`, `slate`, `violet` o `teal`.
 /// `new-win7-app.ps1 -Accent` reescribe esta línea.
 const ACCENT: Win7Accent = Win7Accent::Cobalt;
 
-/// Las categorías del panel, en el orden de la sidebar y de las teclas 1..4.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
-enum Section {
-    #[default]
-    General,
-    Apariencia,
-    Dispositivos,
-    Avanzado,
+/// Las preferencias de fábrica de esta app: el acento de `ACCENT`, no el del framework.
+fn factory_prefs() -> WindowPrefs {
+    let mut prefs = WindowPrefs::default();
+    prefs.set_accent_scheme(ACCENT);
+    prefs
 }
 
-impl Section {
-    const ALL: [Section; 4] =
-        [Section::General, Section::Apariencia, Section::Dispositivos, Section::Avanzado];
-
-    fn label(self) -> &'static str {
-        match self {
-            Self::General => "General",
-            Self::Apariencia => "Apariencia",
-            Self::Dispositivos => "Dispositivos",
-            Self::Avanzado => "Avanzado",
-        }
+/// El nombre en español del tema activo, para la barra de estado.
+fn theme_label(theme: Theme) -> &'static str {
+    match theme {
+        Theme::Light => "Claro",
+        Theme::Dark => "Oscuro",
+        Theme::System => "Sistema",
     }
-
-    fn from_index(index: usize) -> Self {
-        match index {
-            1 => Self::Apariencia,
-            2 => Self::Dispositivos,
-            3 => Self::Avanzado,
-            _ => Self::General,
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
-enum Language {
-    #[default]
-    Espanol,
-    Ingles,
-    Portugues,
-}
-
-impl Language {
-    fn label(self) -> &'static str {
-        match self {
-            Self::Espanol => "Español",
-            Self::Ingles => "Inglés",
-            Self::Portugues => "Portugués",
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
-enum TextScale {
-    #[default]
-    Normal,
-    Grande,
 }
 
 struct State {
-    dark: bool,
-    section: Section,
-    /// General
+    prefs: WindowPrefs,
+    /// `None` en las pruebas: así un clic no toca el `%APPDATA%` de la máquina.
+    storage: Option<AppStorage>,
+    /// Una opción de la app que no vive en `prefs.cfg`; demuestra la sección propia.
     autostart: bool,
-    tray: bool,
-    language: Language,
-    /// Apariencia
-    shadows: bool,
-    animations: bool,
-    scale: TextScale,
-    /// Dispositivos
-    printer: bool,
-    scanner: bool,
-    scale_device: bool,
-    /// Avanzado
-    debug_log: bool,
-    retro: bool,
     saved: &'static str,
 }
 
 impl Default for State {
     fn default() -> Self {
-        Self {
-            dark: false,
-            section: Section::General,
+        State {
+            prefs: factory_prefs(),
+            storage: None,
             autostart: true,
-            tray: false,
-            language: Language::Espanol,
-            shadows: true,
-            animations: true,
-            scale: TextScale::Normal,
-            printer: true,
-            scanner: false,
-            scale_device: false,
-            debug_log: false,
-            retro: false,
             saved: "Sin cambios",
         }
     }
 }
 
 impl State {
-    /// Todas las opciones booleanas, para el resumen de la barra de estado.
-    fn toggles(&self) -> [(&'static str, bool); 8] {
-        [
-            ("Iniciar con Windows", self.autostart),
-            ("Bandeja", self.tray),
-            ("Sombras", self.shadows),
-            ("Animaciones", self.animations),
-            ("Impresora", self.printer),
-            ("Lector", self.scanner),
-            ("Balanza", self.scale_device),
-            ("Registro", self.debug_log),
-        ]
+    /// Arranca con lo guardado. Si el archivo todavía no tiene acento, o trae uno de otra
+    /// versión que este build no conoce, deja el de `ACCENT` en memoria: se escribe en el
+    /// primer cambio, sin crear el archivo al abrir.
+    fn load() -> State {
+        let storage = AppStorage::for_app("mi-app-win7");
+        let mut prefs = WindowPrefs::load(&storage);
+        if !prefs.has_known_accent() {
+            prefs.set_accent_scheme(ACCENT);
+        }
+        State { prefs, storage: Some(storage), ..State::default() }
     }
 
-    fn enabled(&self) -> usize {
-        self.toggles().iter().filter(|(_, on)| *on).count()
-    }
-
-    fn reset(&mut self) {
-        let section = self.section;
-        let dark = self.dark;
-        *self = Self { section, dark, saved: "Restablecido", ..Self::default() };
+    /// Aplica un cambio y guarda el archivo. Un error de escritura se ve en la barra de
+    /// estado, nunca se ignora en silencio.
+    fn apply(&mut self, change: SettingsChange, system_dark: bool) {
+        if !change.apply_to(&mut self.prefs, system_dark) {
+            return;
+        }
+        let stored = match &self.storage {
+            Some(storage) => self.prefs.save(storage).is_ok(),
+            None => true,
+        };
+        self.saved = if stored { "Guardado" } else { "No se pudo guardar" };
     }
 }
 
-/// `Kit::win7` con el acento de `ACCENT`: hue y chroma del esquema, luminosidad OKLCH
-/// calibrada a WCAG AA por modo (5.2:1 con la tinta del modo claro y 4.6:1 con la del oscuro),
-/// así que cambiar de acento nunca rompe el contraste de un botón, un switch, un foco ni un enlace.
-fn kit(dark: bool) -> Kit {
-    Kit::win7_with_accent(dark, ACCENT)
-}
-
-/// Atajos: `1`..`4` categorías, `Ctrl+D` tema, `Escape` vuelve a General.
+/// `Ctrl+D` alterna claro/oscuro; `1`..`3` eligen un tema; el resto va a los controles.
 fn on_key(s: &mut State, ev: &KeyEvent, _: &mut Tx) -> bool {
     if let Key::Command('d') = ev.key {
-        s.dark = !s.dark;
-        s.saved = "Tema cambiado";
+        let theme = if s.prefs.dark { Theme::Light } else { Theme::Dark };
+        s.apply(SettingsChange::Theme(theme), false);
         return true;
     }
     if ev.mods.cmd {
         return false;
     }
     match &ev.key {
-        Key::Text(t) if matches!(t.as_str(), "1" | "2" | "3" | "4") => match t.parse::<usize>() {
-            Ok(n) => {
-                s.section = Section::from_index(n.saturating_sub(1));
-                true
-            }
-            Err(_) => false,
-        },
-        Key::Escape => {
-            s.section = Section::General;
+        Key::Text(t) if t == "1" => {
+            s.apply(SettingsChange::Theme(Theme::Light), false);
+            true
+        }
+        Key::Text(t) if t == "2" => {
+            s.apply(SettingsChange::Theme(Theme::Dark), false);
+            true
+        }
+        Key::Text(t) if t == "3" => {
+            s.apply(SettingsChange::Theme(Theme::System), false);
             true
         }
         _ => false,
     }
 }
 
-/// Una fila de la sidebar: botón plano, marcado cuando es la categoría activa.
-fn category_row(k: &Kit, section: Section, active: bool) -> El {
-    let c = &k.c;
-    row()
-        .key(format!("cat-{}", Section::ALL.iter().position(|s| *s == section).unwrap_or(0)))
-        .h(30.0)
-        .px(8.0)
-        .gap(8.0)
-        .center_y()
-        .radius(k.radius.sm)
-        .fill(if active { c.layer_03 } else { Color::TRANSPARENT })
-        .focusable(true)
-        .role("tab")
-        .focus_selected(active)
-        .label(section.label())
-        .on_press(move |st: &mut State| {
-            st.section = section;
-            st.saved = "Categoría abierta";
+fn view(s: &State, cx: &mut Cx<State>) -> El {
+    let k = s.prefs.to_kit();
+    let system_dark = cx.system_dark();
+
+    // La sección propia de la app: cualquier control ya construido entra como una fila más.
+    let autostart = Switch::new(s.autostart)
+        .label("Iniciar con Windows")
+        .on_toggle(|st: &mut State| {
+            st.autostart = !st.autostart;
+            st.saved = "Inicio actualizado";
         })
-        .child(text(section.label()).font(k.ty.ui).color(if active { c.text_base } else { c.text_muted }))
-}
+        .build(&k)
+        .key("settings-autostart");
 
-/// Un toggle con su explicación, en una fila que ocupa todo el ancho.
-fn toggle_row(k: &Kit, key: &'static str, label: &'static str, description: &'static str, on: bool) -> El {
-    row().key(key).w_full().gap(12.0).center_y().py(6.0)
-        .child(
-            col().grow(1.0).gap(2.0)
-                .child(text(label).font(k.ty.ui).color(k.c.text_base))
-                .child(text(description).font(k.ty.caption()).color(k.c.text_muted)),
-        )
-        .child(text(if on { "Activado" } else { "Desactivado" }).font(k.ty.small).color(k.c.text_muted))
-}
-
-fn general(s: &State, k: &Kit) -> El {
-    let language = RadioGroup::new()
-        .label("Idioma de la interfaz")
-        .item(
-            RadioItem::new(Language::Espanol.label(), s.language == Language::Espanol)
-                .description("Latinoamérica · formato de fecha dd/mm")
-                .on_select(|st: &mut State| {
-                    st.language = Language::Espanol;
-                    st.saved = "Idioma guardado";
-                }),
-        )
-        .item(
-            RadioItem::new(Language::Ingles.label(), s.language == Language::Ingles)
-                .description("Inglés de Estados Unidos · mm/dd")
-                .on_select(|st: &mut State| {
-                    st.language = Language::Ingles;
-                    st.saved = "Idioma guardado";
-                }),
-        )
-        .item(
-            RadioItem::new(Language::Portugues.label(), s.language == Language::Portugues)
-                .description("Brasil · dd/mm")
-                .on_select(|st: &mut State| {
-                    st.language = Language::Portugues;
-                    st.saved = "Idioma guardado";
-                }),
-        )
-        .build(k);
-
-    let start = Card::new()
-        .title("Inicio", None)
-        .description("Qué hace la app al arrancar Windows 7.")
-        .child(
-            row().key("start-switches").w_full().gap(24.0)
-                .child(
-                    Switch::new(s.autostart)
-                        .label("Iniciar con Windows")
-                        .on_toggle(|st: &mut State| {
-                            st.autostart = !st.autostart;
-                            st.saved = "Inicio actualizado";
-                        })
-                        .build(k)
-                        .key("sw-autostart"),
-                )
-                .child(
-                    Switch::new(s.tray)
-                        .label("Minimizar a la bandeja")
-                        .on_toggle(|st: &mut State| {
-                            st.tray = !st.tray;
-                            st.saved = "Inicio actualizado";
-                        })
-                        .build(k)
-                        .key("sw-tray"),
-                ),
-        )
-        .build(k)
-        .key("card-inicio");
-
-    col().key("group-general").w_full().gap(14.0)
-        .child(start)
-        .child(language.key("language"))
-}
-
-fn appearance(s: &State, k: &Kit) -> El {
-    let scale = RadioGroup::new()
-        .label("Tamaño del texto")
-        .item(
-            RadioItem::new("Normal", s.scale == TextScale::Normal)
-                .description("13 pt de control, 96 DPI")
-                .on_select(|st: &mut State| {
-                    st.scale = TextScale::Normal;
-                    st.saved = "Tamaño guardado";
-                }),
-        )
-        .item(
-            RadioItem::new("Grande", s.scale == TextScale::Grande)
-                .description("15 pt, para monitores lejos")
-                .on_select(|st: &mut State| {
-                    st.scale = TextScale::Grande;
-                    st.saved = "Tamaño guardado";
-                }),
-        )
-        .build(k);
-
-    let effects = Card::new()
-        .title("Efectos", None)
-        .description("El perfil Retro del rasterizador apaga todo en equipos de 2 GB.")
-        .child(
-            row().key("effects").w_full().gap(24.0)
-                .child(
-                    Switch::new(s.shadows)
-                        .label("Sombras")
-                        .on_toggle(|st: &mut State| {
-                            st.shadows = !st.shadows;
-                            st.saved = "Efectos actualizados";
-                        })
-                        .build(k)
-                        .key("sw-shadows"),
-                )
-                .child(
-                    Switch::new(s.animations)
-                        .label("Animaciones")
-                        .on_toggle(|st: &mut State| {
-                            st.animations = !st.animations;
-                            st.saved = "Efectos actualizados";
-                        })
-                        .build(k)
-                        .key("sw-animations"),
-                ),
-        )
-        .build(k)
-        .key("card-efectos");
-
-    col().key("group-apariencia").w_full().gap(14.0)
-        .child(effects)
-        .child(scale.key("text-scale"))
-}
-
-fn devices(s: &State, k: &Kit) -> El {
-    Card::new()
-        .title("Periféricos", None)
-        .description("Se reconectan solos cuando Windows 7 vuelve del suspenso.")
-        .child(
-            col().key("devices").w_full().gap(6.0)
-                .child(
-                    row().w_full().gap(12.0).center_y()
-                        .child(toggle_row(k, "dev-printer", "Impresora térmica", "ESC/POS por USB", s.printer).grow(1.0))
-                        .child(
-                            Switch::new(s.printer)
-                                .label("Impresora térmica")
-                                .hide_label()
-                                .on_toggle(|st: &mut State| {
-                                    st.printer = !st.printer;
-                                    st.saved = "Periféricos actualizados";
-                                })
-                                .build(k)
-                                .key("sw-printer"),
-                        ),
-                )
-                .child(
-                    row().w_full().gap(12.0).center_y()
-                        .child(toggle_row(k, "dev-scanner", "Lector de barras", "Teclado HID, prefijo F9", s.scanner).grow(1.0))
-                        .child(
-                            Switch::new(s.scanner)
-                                .label("Lector de barras")
-                                .hide_label()
-                                .on_toggle(|st: &mut State| {
-                                    st.scanner = !st.scanner;
-                                    st.saved = "Periféricos actualizados";
-                                })
-                                .build(k)
-                                .key("sw-scanner"),
-                        ),
-                )
-                .child(
-                    row().w_full().gap(12.0).center_y()
-                        .child(toggle_row(k, "dev-scale", "Balanza serial", "COM1 a 9600 baudios", s.scale_device).grow(1.0))
-                        .child(
-                            Switch::new(s.scale_device)
-                                .label("Balanza serial")
-                                .hide_label()
-                                .on_toggle(|st: &mut State| {
-                                    st.scale_device = !st.scale_device;
-                                    st.saved = "Periféricos actualizados";
-                                })
-                                .build(k)
-                                .key("sw-scale"),
-                        ),
-                ),
-        )
-        .build(k)
-        .key("card-perifericos")
-}
-
-fn advanced(s: &State, k: &Kit) -> El {
-    let diagnostics = Card::new()
-        .title("Diagnóstico", None)
-        .description("Solo para soporte: agrega trabajo por frame.")
-        .child(
-            row().key("advanced").w_full().gap(24.0)
-                .child(
-                    Switch::new(s.debug_log)
-                        .label("Registro de depuración")
-                        .on_toggle(|st: &mut State| {
-                            st.debug_log = !st.debug_log;
-                            st.saved = "Diagnóstico actualizado";
-                        })
-                        .build(k)
-                        .key("sw-debug"),
-                )
-                .child(
-                    Switch::new(s.retro)
-                        .label("Perfil Retro")
-                        .on_toggle(|st: &mut State| {
-                            st.retro = !st.retro;
-                            st.saved = "Diagnóstico actualizado";
-                        })
-                        .build(k)
-                        .key("sw-retro"),
-                ),
-        )
-        .build(k)
-        .key("card-diagnostico");
-
-    col().key("group-avanzado").w_full().gap(14.0)
-        .child(diagnostics)
-        .child(
-            row().key("reset-row").w_full().gap(12.0).center_y().py(8.0)
-                .child(
-                    text("Vuelve todas las opciones a su valor de fábrica.")
-                        .font(k.ty.caption())
-                        .color(k.c.text_muted)
-                        .grow(1.0),
-                )
-                .child(
-                    Button::new("Restablecer todo")
-                        .control_size(ControlSize::Small)
-                        .variant(ButtonVariant::Neutral)
-                        .on_press(|st: &mut State| st.reset())
-                        .build(k)
-                        .key("reset"),
-                ),
-        )
-}
-
-fn pane(s: &State, k: &Kit) -> El {
-    let body = match s.section {
-        Section::General => general(s, k),
-        Section::Apariencia => appearance(s, k),
-        Section::Dispositivos => devices(s, k),
-        Section::Avanzado => advanced(s, k),
+    let path = match &s.storage {
+        Some(storage) => storage.path().display().to_string(),
+        None => String::from("prefs.cfg"),
     };
-    col().key("pane").grow(1.0).shrink().min_h(0.0).gap(14.0).padding(16.0)
-        .fill(k.c.bg_base)
-        .border(1.0, k.c.border_base)
-        .radius(k.radius.md)
-        .child(text(s.section.label()).key("pane-title").font(k.ty.ui_medium).color(k.c.text_base))
-        .child(body)
-}
-
-fn view(s: &State, _: &mut Cx<State>) -> El {
-    let k = kit(s.dark);
-    let c = &k.c;
-
-    let theme = SegmentedControl::new(&["Claro", "Oscuro"], Some(if s.dark { 1 } else { 0 }))
-        .fit()
-        .label("Tema")
-        .on_pick(|st: &mut State, index, _| {
-            st.dark = index == 1;
-            st.saved = "Tema cambiado";
-        })
-        .build(&k);
-    let bar = WindowTitlebar::new("Mi App Win7")
-        .subtitle("Configuración · Win7 SP1")
-        .badge("v0.1")
-        .trailing(theme)
-        .build_for::<State>(&k);
-
-    let mut sidebar = col().key("sidebar").w(184.0).gap(2.0).padding(10.0)
-        .fill(c.layer_01)
-        .border(1.0, c.border_base)
-        .radius(k.radius.md)
-        .child(text("Ajustes").key("sidebar-title").font(k.ty.small_medium).color(c.text_faint).pb(4.0));
-    for section in Section::ALL {
-        sidebar = sidebar.child(category_row(&k, section, s.section == section));
-    }
-    sidebar = sidebar.child(
-        text(format!("{} de {} activas", s.enabled(), s.toggles().len()))
-            .key("sidebar-count")
-            .font(k.ty.caption())
-            .color(c.text_muted)
-            .pt(8.0),
-    );
+    let panel = SettingsPanel::new(&s.prefs)
+        .system_dark(system_dark)
+        .storage_path(path)
+        .defaults(factory_prefs())
+        .section("Aplicación")
+        .row("Iniciar con Windows", "Abre la app al encender el equipo.", autostart)
+        .build::<State>(&k, move |st, change| st.apply(change, system_dark));
 
     let status = StatusBar::new()
-        .left(format!("{} · {} de {} opciones activas", s.saved, s.enabled(), s.toggles().len()))
-        .badge(if s.dark { "Oscuro" } else { "Claro" }, c.success)
-        .right("1-4 categorías · Ctrl+D tema")
+        .left(format!("{} · Tema {}", s.saved, theme_label(s.prefs.theme)))
+        .badge(theme_label(s.prefs.theme), k.c.success)
+        .right("Ctrl+D tema · 1-3 claro/oscuro/sistema")
         .build(&k)
         .key("status-bar");
 
-    col().key("root").w_full().h_full().fill(c.page)
-        .child(bar)
-        .child(
-            row().key("body").grow(1.0).shrink().min_h(0.0).gap(12.0).padding(16.0)
-                .items_stretch()
-                .child(sidebar)
-                .child(pane(s, &k)),
+    Win7WindowShell::new("Mi App Win7")
+        .subtitle("Configuración · Win7 SP1")
+        .badge("v0.1")
+        .content(
+            col()
+                .key("settings-page")
+                .w_full()
+                .h_full()
+                .padding(16.0)
+                .scroll(ScrollSpec { stick_bottom: false })
+                .child(panel),
         )
-        .child(status)
+        .status(status)
+        .build_for::<State>(&k)
 }
 
 fn main() {
     let spec = AppSpec {
         on_key: Some(on_key),
-        ..AppSpec::new("Mi App Win7", WINDOW, State::default, view)
+        ..AppSpec::new("Mi App Win7", WINDOW, State::load, view)
     };
     App::new(spec)
         .window_options(WindowOptions { borderless: true, ..Default::default() })
@@ -520,6 +178,7 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use rune::{Env, Mods, Runtime};
+    use rune_kit::Kit;
 
     use super::*;
 
@@ -530,86 +189,110 @@ mod tests {
     }
 
     /// Un clic completo. Avanza 12 frames de 16 ms para que el handler corra, el layout
-    /// se asiente y lo que acaba de montarse (que entra desde opacidad 0) ya sea clickeable.
+    /// se asiente y lo que acaba de montarse ya sea clickeable.
     fn tap(rt: &mut Runtime<State>, key: &str) {
-        let [x, y, w, h] = rt.presented(key).unwrap_or_else(|| panic!("sin elemento {key}")).0;
-        let (cx, cy) = (x + w / 2.0, y + h / 2.0);
-        rt.pointer_move(cx, cy);
-        rt.pointer_down(cx, cy);
-        rt.pointer_up(cx, cy);
+        let (x, y) = rt.find(key).unwrap_or_else(|| panic!("sin elemento {key}"));
+        rt.pointer_move(x, y);
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
         for _ in 0..12 {
             rt.frame(1.0 / 60.0);
         }
     }
 
+    fn status_label(rt: &Runtime<State>) -> String {
+        rt.elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some("status-bar"))
+            .and_then(|e| e.label)
+            .unwrap_or_default()
+    }
+
     #[test]
-    fn el_panel_tiene_sidebar_categorias_y_barra_de_estado() {
+    fn el_panel_monta_secciones_filas_y_estado() {
         let rt = runtime();
         let els = rt.elements();
-        let at = |key: &str| els.iter().find(|e| e.key.as_deref() == Some(key));
         for key in [
-            "root", "win-titlebar", "win-close", "sidebar", "sidebar-title", "cat-0", "cat-1",
-            "cat-2", "cat-3", "pane", "pane-title", "sw-autostart", "sw-tray", "language",
+            "win7-shell",
+            "settings-panel",
+            "settings-title",
+            "settings-section-appearance",
+            "settings-row-theme",
+            "settings-row-accent",
+            "settings-row-density",
+            "settings-section-text",
+            "settings-row-font-scale",
+            "settings-section-extra-0",
+            "settings-row-extra-0-0",
+            "settings-autostart",
+            "settings-section-data",
+            "settings-row-storage",
+            "settings-row-reset",
+            "settings-reset",
             "status-bar",
         ] {
-            assert!(at(key).is_some(), "falta {key}");
+            assert!(els.iter().any(|e| e.key.as_deref() == Some(key)), "falta {key}");
         }
-        assert_eq!(at("status-bar").map(|e| e.role), Some("status"));
-        assert_eq!(at("cat-0").map(|e| e.role), Some("tab"));
-        assert_eq!(at("pane-title").and_then(|e| e.text.as_deref()), Some("General"));
-        assert!(els.iter().any(|e| e.text.as_deref() == Some("Mi App Win7")));
+        assert!(els.iter().any(|e| e.text.as_deref() == Some("Apariencia")));
+        assert!(els.iter().any(|e| e.text.as_deref() == Some("Aplicación")));
+        assert!(status_label(&rt).contains("Sin cambios"), "{}", status_label(&rt));
+        assert!(status_label(&rt).contains("Claro"), "{}", status_label(&rt));
     }
 
     #[test]
-    fn cambiar_de_categoria_redibuja_el_panel() {
+    fn cambiar_tema_y_acento_se_ve_en_vivo_y_se_guarda() {
         let mut rt = runtime();
-        tap(&mut rt, "cat-1");
-        assert_eq!(rt.state.section, Section::Apariencia);
-        let els = rt.elements();
-        let at = |key: &str| els.iter().find(|e| e.key.as_deref() == Some(key));
-        assert_eq!(at("pane-title").and_then(|e| e.text.as_deref()), Some("Apariencia"));
-        assert!(at("sw-shadows").is_some(), "Apariencia muestra sus switches");
-        assert!(rt.find("sw-autostart").is_none(), "General ya no está montado");
-        assert!(at("text-scale").is_some(), "el radio de tamaño de texto");
+        assert!(!rt.state.prefs.dark);
 
-        tap(&mut rt, "cat-2");
-        assert_eq!(rt.state.section, Section::Dispositivos);
-        tap(&mut rt, "cat-0");
-        assert_eq!(rt.state.section, Section::General);
+        tap(&mut rt, "settings-theme/segment1");
+        assert_eq!(rt.state.prefs.theme, Theme::Dark);
+        assert!(rt.state.prefs.dark);
+        assert_eq!(rt.state.saved, "Guardado");
+        assert!(status_label(&rt).contains("Oscuro"), "{}", status_label(&rt));
+
+        tap(&mut rt, "settings-accent-emerald");
+        assert_eq!(rt.state.prefs.accent, "emerald");
+        assert_eq!(
+            rt.state.prefs.to_kit().c.bg_accent,
+            Kit::win7_with_accent(true, Win7Accent::Emerald).c.bg_accent
+        );
+
+        tap(&mut rt, "settings-density/segment0");
+        assert_eq!(rt.state.prefs.density, "compact");
+        assert_eq!(rt.state.prefs.to_kit().radius.md, 4.5);
     }
 
     #[test]
-    fn los_toggles_y_el_idioma_actualizan_el_estado() {
+    fn restablecer_vuelve_al_acento_de_la_app() {
         let mut rt = runtime();
-        assert!(rt.state.autostart);
-        tap(&mut rt, "sw-autostart");
-        assert!(!rt.state.autostart);
-        assert_eq!(rt.state.saved, "Inicio actualizado");
+        tap(&mut rt, "settings-accent-violet");
+        tap(&mut rt, "settings-density/segment0");
+        tap(&mut rt, "settings-theme/segment1");
+        assert_eq!(rt.state.prefs.accent, "violet");
 
-        let was = rt.state.language;
-        tap(&mut rt, "item1");
-        assert_ne!(rt.state.language, was);
-        assert_eq!(rt.state.language, Language::Ingles);
-
-        tap(&mut rt, "cat-3");
-        tap(&mut rt, "reset");
-        assert!(rt.state.autostart, "Restablecer vuelve a fábrica");
-        assert_eq!(rt.state.language, Language::Espanol);
-        assert_eq!(rt.state.saved, "Restablecido");
+        tap(&mut rt, "settings-reset");
+        assert_eq!(rt.state.prefs.accent, "cobalt", "ACCENT es el valor de fábrica de esta app");
+        assert_eq!(rt.state.prefs.density, "standard");
+        assert_eq!(rt.state.prefs.font_scale, "100%");
+        assert_eq!(rt.state.prefs.theme, Theme::Light);
+        assert!(!rt.state.prefs.dark);
     }
 
     #[test]
-    fn el_teclado_cambia_categoria_y_tema() {
+    fn el_teclado_cambia_el_tema() {
         let mut rt = runtime();
         rt.on_key = Some(on_key);
-        rt.key(KeyEvent { key: Key::Text("3".to_owned()), mods: Mods::default() });
-        rt.frame(0.0);
-        assert_eq!(rt.state.section, Section::Dispositivos);
+
         rt.key(KeyEvent { key: Key::Command('d'), mods: Mods { cmd: true, ..Mods::default() } });
         rt.frame(0.0);
-        assert!(rt.state.dark);
-        // El tema claro/oscuro vive en la barra de título: el segmento 1 lo prende.
-        tap(&mut rt, "segment0");
-        assert!(!rt.state.dark);
+        assert!(rt.state.prefs.dark);
+
+        rt.key(KeyEvent { key: Key::Text("1".to_owned()), mods: Mods::default() });
+        rt.frame(0.0);
+        assert_eq!(rt.state.prefs.theme, Theme::Light);
+
+        rt.key(KeyEvent { key: Key::Text("3".to_owned()), mods: Mods::default() });
+        rt.frame(0.0);
+        assert_eq!(rt.state.prefs.theme, Theme::System);
     }
 }

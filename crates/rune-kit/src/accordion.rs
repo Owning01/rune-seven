@@ -127,7 +127,14 @@ impl Accordion {
                             .fill(c.layer_01)
                             .border(1.0, c.border_base)
                             .mt(-1.0)
-                            .pt(1.0)
+                            // Same inset as `Disclosure`'s body, plus the one point the
+                            // negative top margin took back: a caller hands over content, not
+                            // a box, so a bare line of text must not sit on the borders. The
+                            // body is taller than its text by 6 + 8, which is what keeps
+                            // ascenders and descenders off both rules at every font scale.
+                            .pt(7.0)
+                            .pb(8.0)
+                            .px(12.0)
                             .children(item.content),
                     ),
                 );
@@ -294,6 +301,7 @@ mod tests {
     use rune::{Cx, El, Env, Runtime, col, text};
 
     use super::*;
+    use crate::win7::FontScale;
 
     fn view(s: &(bool, bool), _: &mut Cx<(bool, bool)>) -> El {
         let k = Kit::win7(false);
@@ -367,6 +375,41 @@ mod tests {
             })
             .build(&k);
         assert_eq!(opened.get(), 1, "an open section runs it once, at build time");
+    }
+
+    #[test]
+    fn an_open_accordion_insets_its_body_from_both_rules() {
+        // A caller hands over content, not a box. A bare line of text in an open section must
+        // still clear the header's rule above and its own border below: without the inset the
+        // ascenders sat on one line and the descenders on the other.
+        fn stacked(_: &(), _: &mut Cx<()>) -> El {
+            let k = Kit::win7(false);
+            Accordion::new()
+                .item(
+                    AccordionItem::new("Open")
+                        .expanded(true)
+                        .child(text("A body line.").key("bare-line")),
+                )
+                .item(AccordionItem::new("Closed"))
+                .build(&k)
+                .key("stacked")
+        }
+        for scale in [FontScale::Normal, FontScale::Large] {
+            let k = Kit::win7(false).with_font_scale(scale);
+            let mut rt = Runtime::new((), stacked, (360.0, 300.0), Env::new(false, 1.0));
+            rt.frame(0.0);
+            let els = rt.elements();
+            let at = |key: &str| els.iter().find(|e| e.key.as_deref() == Some(key)).cloned();
+            let body = at("content").unwrap_or_else(|| panic!("no content at {scale:?}"));
+            let line = at("bare-line").unwrap_or_else(|| panic!("no line at {scale:?}"));
+            let top = line.rect[1] - body.rect[1];
+            let bottom = (body.rect[1] + body.rect[3]) - (line.rect[1] + line.rect[3]);
+            assert!(top >= 4.0, "the body clears the header rule above at {scale:?}: {top}");
+            assert!(bottom >= 4.0, "and its own border below at {scale:?}: {bottom}");
+            let left = line.rect[0] - body.rect[0];
+            assert!(left >= 8.0, "the text clears the side borders at {scale:?}: {left}");
+            let _ = &k;
+        }
     }
 
     fn dark_view(_: &(), _: &mut Cx<()>) -> El {

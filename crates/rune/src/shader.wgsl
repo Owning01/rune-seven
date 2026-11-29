@@ -128,9 +128,12 @@ fn shadow_x(x: f32, y: f32, sigma: f32, corner: f32, half: vec2<f32>) -> f32 {
     return integral.y - integral.x;
 }
 
-// What `shadow` sums to well inside the box, where every row it samples is fully covered: the
-// four midpoint weights of the ±3σ window, 3·(g(0.75) + g(2.25)) for a unit Gaussian g.
-const SHADOW_INSIDE: f32 = 0.99863125;
+// Parity with rune-soft `shadow_cov`: a fully covered interior is exactly one. The ±3σ
+// four-sample quadrature below samples 3·(g(0.75) + g(2.25)) = 0.99863125 of a unit Gaussian
+// g, so `shadow` divides by that mass: the early exit is then the exact limit of the
+// quadrature and the sampled band meets it without a step, as the CPU's normalized paths do.
+const SHADOW_INSIDE: f32 = 1.0;
+const SHADOW_QUADRATURE: f32 = 0.99863125;
 
 fn shadow(p: vec2<f32>, half: vec2<f32>, sigma: f32, corner: f32) -> f32 {
     // A big panel's shadow is mostly interior, and its erf rows there cost a 5K frame
@@ -149,7 +152,7 @@ fn shadow(p: vec2<f32>, half: vec2<f32>, sigma: f32, corner: f32) -> f32 {
         v = v + shadow_x(p.x, p.y - y, sigma, corner, half) * gaussian(y, sigma) * step;
         y = y + step;
     }
-    return v;
+    return v / SHADOW_QUADRATURE;
 }
 
 // Coverage of a stroke segment from a to b, `hw` half width, round or butt caps. Strokes
@@ -461,7 +464,15 @@ fn fs(i: Out) -> @location(0) vec4<f32> {
             col = i.fill * cov * (1.0 - clamp(lit, 0.0, 1.0));
         } else {
             // With a border width, kind 0 whose ring runs from `border` (top) to `uv` (bottom).
-            let t = clamp((i.p.y - i.rect.y) / max(i.rect.w, 1.0), 0.0, 1.0);
+            // Parity with rune-soft `vertical_gradient_t`: t is zero at y + 0.5 and one at
+            // y + h - 0.5, so an integer box's first and last rows get the exact `fill`/
+            // `border` and `uv`. The old edge mapping left t at 0.5/h and 1 - 0.5/h
+            // (0.0025 on a 200 px ramp).
+            let py = i.pos.y + projection.y;
+            var t: f32 = 0.5;
+            if (i.rect.w >= 2.0) {
+                t = clamp((py - i.rect.y - 0.5) / (i.rect.w - 1.0), 0.0, 1.0);
+            }
             let soft = max(i.params.z, 0.5);
             let soft_cov = clamp(0.5 - d / (soft * 2.0), 0.0, 1.0);
             let bw = i.params.x;

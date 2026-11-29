@@ -1,5 +1,5 @@
 // Written by `RUNE_REGENERATE_DXBC=1 cargo test -p rune --lib uber_dxbc_is_fresh` on Windows.
-pub(super) const UBER_DXBC_WGSL_BLAKE3: &str = "9646eb67be407112297aa25769b4dd09f5937c733d574453e41421b0d7f4ea92";
+pub(super) const UBER_DXBC_WGSL_BLAKE3: &str = "ac2a7d7c31ef1de070b52061bfe0844bf6ccece197b563c75a04ba0d6f6cc082";
 pub(super) const UBER_DXBC_ABI_FNV64: u64 = 0xb53b72e11574bdc1;
 #[cfg(test)]
-pub(super) const UBER_DXBC_HLSL_BLAKE3: &str = "2820224de46566062fed33e4daa02acbdb42b92b97b31295d7da55c5f02ddbf5";
+pub(super) const UBER_DXBC_HLSL_BLAKE3: &str = "862e275c601573a1990d403100c63941d8105b67a01c9aaf6907ff9383da9bda";

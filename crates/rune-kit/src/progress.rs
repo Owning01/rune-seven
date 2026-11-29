@@ -254,8 +254,7 @@ impl Stepper {
                 // A connector reads as reached when the step it leads to has been reached.
                 let reached = step.state != StepState::Pending;
                 root = root.child(
-                    el()
-                        .key(format!("connector{i}"))
+                    el().key(format!("connector{i}"))
                         .h(CONNECTOR)
                         .grow(1.0)
                         .min_w(12.0)
@@ -328,8 +327,12 @@ mod tests {
 
     fn view(_: &(), _: &mut Cx<()>) -> El {
         let k = Kit::win7(false);
-        let bar =
-            ProgressBar::new(1.7).label("Importing").show_percent(true).tone(ProgressTone::Success).build(&k).key("bar");
+        let bar = ProgressBar::new(1.7)
+            .label("Importing")
+            .show_percent(true)
+            .tone(ProgressTone::Success)
+            .build(&k)
+            .key("bar");
         let stepper = Stepper::new()
             .step(StepIndicator::new("Cart").completed())
             .step(StepIndicator::new("Payment").active())
@@ -352,7 +355,7 @@ mod tests {
         assert_eq!(percent.text.as_deref(), Some("100%"), "1.7 is clamped to a full bar");
         let track = at("progress-track").unwrap_or_else(|| panic!("no track"));
         let fill = at("progress-fill").unwrap_or_else(|| panic!("no fill"));
-        assert_eq!(fill.rect[2], track.rect[2] - 2.0, "a full fill takes the track's inner width");
+        assert_eq!(fill.rect[2], track.rect[2], "a full fill takes the track's width");
         assert_eq!(track.rect[3], 8.0, "the bar is 8 points tall by default");
         let k = Kit::win7(false);
         assert_eq!(fill.fill, k.c.success.icon, "the tone inks the fill");
@@ -376,7 +379,10 @@ mod tests {
         assert_eq!(connector.rect[3], 2.0, "a connector is a 2 point rule");
         let disc = at("disc1").unwrap_or_else(|| panic!("no disc"));
         assert_eq!(disc.rect[2], 20.0);
-        assert!(connector.rect[1] >= disc.rect[1] && connector.rect[1] + 2.0 <= disc.rect[1] + disc.rect[3], "level with the disc");
+        assert!(
+            connector.rect[1] >= disc.rect[1] && connector.rect[1] + 2.0 <= disc.rect[1] + disc.rect[3],
+            "level with the disc"
+        );
         let k = Kit::win7(false);
         assert_eq!(connector.fill, k.c.bg_accent, "a reached step joins in the accent");
         assert_eq!(
@@ -384,6 +390,37 @@ mod tests {
             k.c.border_muted,
             "a pending step stays quiet"
         );
-        assert_eq!(at("step1").unwrap_or_else(|| panic!("no step")).label.as_deref(), Some("Step 2 of 3: Payment, current"));
+        assert_eq!(
+            at("step1").unwrap_or_else(|| panic!("no step")).label.as_deref(),
+            Some("Step 2 of 3: Payment, current")
+        );
+    }
+
+    fn dark_view(_: &(), _: &mut Cx<()>) -> El {
+        let k = Kit::win7(true);
+        col()
+            .items_start()
+            .child(
+                ProgressBar::new(0.5)
+                    .label("Loading")
+                    .show_percent(true)
+                    .tone(ProgressTone::Danger)
+                    .build(&k)
+                    .key("bar"),
+            )
+            .child(Stepper::new().step(StepIndicator::new("One").active()).build(&k).key("stepper"))
+    }
+
+    #[test]
+    fn the_dark_kit_paints_opaque_bars() {
+        let mut rt = Runtime::new((), dark_view, (400.0, 120.0), Env::new(true, 1.0));
+        rt.frame(0.0);
+        let els = rt.elements();
+        let at = |key: &str| els.iter().find(|e| e.key.as_deref() == Some(key)).cloned();
+        let k = Kit::win7(true);
+        assert_eq!(at("progress-track").unwrap_or_else(|| panic!("no track")).fill.a, 1.0, "an opaque track");
+        assert_eq!(at("progress-fill").unwrap_or_else(|| panic!("no fill")).fill, k.c.danger.bg);
+        assert_eq!(at("progress-percent").unwrap_or_else(|| panic!("no percent")).text.as_deref(), Some("50%"));
+        assert_eq!(at("step-label0").unwrap_or_else(|| panic!("no label")).text_color, Some(k.c.text_base));
     }
 }

@@ -229,6 +229,9 @@ pub use tree::natural_cmp;
 pub use validation::FieldValidator;
 pub use validation::FormValidator;
 pub use validation::Rule;
+pub use win7::Density;
+pub use win7::FontScale;
+pub use win7::Win7Accent;
 pub use win7_app_shell::SIDEBAR_WIDTH;
 pub use win7_app_shell::Win7WindowShell;
 

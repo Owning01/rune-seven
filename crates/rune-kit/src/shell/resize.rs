@@ -289,7 +289,11 @@ impl ResizeHandle {
                     Phase::Up => st.end(),
                 }
             })
-            .on_double_press(move |s: &mut S| access(s).reset())
+            // A double click snaps back, like the drag itself.
+            .on_double_press_tx(move |s: &mut S, tx: &mut Tx| {
+                tx.instant();
+                access(s).reset();
+            })
             .on_step(move |s: &mut S, steps, _| {
                 let st = access(s);
                 let width = st.size();
@@ -433,18 +437,23 @@ mod tests {
         info(rt, |e| e.key.as_deref() == Some("pane")).rect[2]
     }
 
+    /// A hairline's width and opacity.
+    fn hairline<S>(rt: &rune::Runtime<S>, key: &str) -> (f32, f32) {
+        let e = info(rt, |e| e.key.as_deref() == Some(key));
+        (e.rect[2], e.opacity)
+    }
+
     #[test]
     fn the_grip_is_a_six_point_strip_whose_hairline_shows_under_the_pointer() {
         let mut rt = mounted();
         let grip = grip(&rt);
         assert_eq!((grip.rect[0], grip.rect[2], grip.rect[3]), (240.0, 6.0, 200.0), "at the pane's edge");
         assert_eq!(grip.role, "separator");
-        let line = |key: &str| info(&rt, |e| e.key.as_deref() == Some(key));
-        assert_eq!((line("line").rect[2], line("line").opacity), (1.0, 0.0), "a 1 point hairline, hidden");
+        assert_eq!(hairline(&rt, "line"), (1.0, 0.0), "a 1 point hairline, hidden");
         rt.pointer_move(243.0, 100.0);
         rt.frame(1.0 / 60.0);
-        assert_eq!(line("line-hover").opacity, 1.0, "the pointer brings the strong one out");
-        assert_eq!(line("line").opacity, 0.0);
+        assert_eq!(hairline(&rt, "line-hover"), (1.0, 1.0), "the pointer brings the strong one out");
+        assert_eq!(hairline(&rt, "line"), (1.0, 0.0));
     }
 
     #[test]

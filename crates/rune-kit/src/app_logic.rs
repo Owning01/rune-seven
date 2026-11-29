@@ -574,6 +574,18 @@ mod tests {
     }
 
     #[test]
+    fn form_errors_cross_the_map_boundary() {
+        let map = BTreeMap::from([("name".to_owned(), "Required".to_owned()), ("port".to_owned(), "Bad".to_owned())]);
+        let errors = FormErrors::from_map(map.clone());
+        assert_eq!(errors.get("name"), Some("Required"));
+        assert_eq!(errors.len(), 2);
+        assert_eq!(FormErrors::from(map.clone()), errors, "From is the same as from_map");
+        assert_eq!(errors.clone().into_map(), map);
+        assert!(FormErrors::from(BTreeMap::new()).is_valid());
+        assert_eq!(FormErrors::default(), FormErrors::new());
+    }
+
+    #[test]
     fn required_fields_and_numbers_clear_and_record_themselves() {
         let mut e = FormErrors::new();
         assert!(!e.require_non_empty("name", "   ", "Required"));

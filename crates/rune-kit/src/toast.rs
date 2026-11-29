@@ -241,7 +241,7 @@ impl Default for ToastRegion {
 
 #[cfg(test)]
 mod tests {
-    use rune::{Cx, El, Color, Env, Runtime, col};
+    use rune::{Cx, El, Env, Runtime, col};
 
     use super::*;
 
@@ -253,7 +253,7 @@ mod tests {
             .toast(Toast::warning("slow", "Slow network").build(&k))
             .toast(Toast::info("note", "Synced").build(&k))
             .toast(Toast::new("plain", "Plain").build(&k));
-        crate::root(col().key("page"), [region])
+        crate::root(col().key("page"), [region.build(&k)])
     }
 
     #[test]
@@ -292,13 +292,13 @@ mod tests {
         fn with_actions(_: &(), _: &mut Cx<()>) -> El {
             let k = Kit::win7(false);
             let toast = Toast::danger("failed", "Could not save")
-                .action(&k, "Retry", true, |_: &mut usize, _| {})
-                .action(&k, "Dismiss", false, |_: &mut usize, _| {})
-                .on_close(|s: &mut usize| *s += 1)
+                .action(&k, "Retry", true, |_: &mut (), _| {})
+                .action(&k, "Dismiss", false, |_: &mut (), _| {})
+                .on_close(|_: &mut ()| {})
                 .build(&k);
             crate::root(col().key("page"), [toast])
         }
-        let mut rt = Runtime::new(0usize, with_actions, (400.0, 300.0), Env::new(false, 1.0));
+        let mut rt = Runtime::new((), with_actions, (400.0, 300.0), Env::new(false, 1.0));
         for _ in 0..30 {
             rt.frame(1.0 / 60.0);
         }

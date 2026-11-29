@@ -80,6 +80,10 @@ struct Visible {
     row_of: Vec<usize>,
 }
 
+/// What [`TreeModel::rows`] reads while the cache is empty, so the borrow that rebuilds it
+/// stays infallible: it is rebuilt before any read, and an empty one reads as no rows.
+static NO_ROWS: Visible = Visible { rows: Vec::new(), row_of: Vec::new() };
+
 /// An outline's nodes, open folders, selection and keyboard cursor, kept in the app's state and
 /// drawn by [`Tree`]. Nodes are keyed by string ids unique across the tree (a file tree uses
 /// paths). Mutating methods take `&mut self`; the visible rows are worked out on the next read.
@@ -87,9 +91,6 @@ pub struct TreeModel<T> {
     nodes: Vec<Node<T>>,
     index: HashMap<String, usize>,
     roots: Vec<usize>,
-    /// What `rows` reads while the cache is empty, so the borrow that rebuilds it stays
-    /// infallible: it's rebuilt before any read, and an empty one reads as no rows.
-    empty: Visible,
     cursor: Option<usize>,
     anchor: Option<usize>,
     multi: bool,
@@ -118,7 +119,6 @@ impl<T> TreeModel<T> {
             nodes: Vec::new(),
             index: HashMap::new(),
             roots: Vec::new(),
-            empty: Visible::default(),
             cursor: None,
             anchor: None,
             multi: false,
@@ -515,7 +515,7 @@ impl<T> TreeModel<T> {
             }
             *self.visible.borrow_mut() = Some(v);
         }
-        Ref::map(self.visible.borrow(), |v| v.as_ref().unwrap_or(&self.empty))
+        Ref::map(self.visible.borrow(), |v| v.as_ref().unwrap_or(&NO_ROWS))
     }
 
     fn shown(&self, i: usize) -> bool {

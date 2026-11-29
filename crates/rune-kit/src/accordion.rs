@@ -144,6 +144,9 @@ impl Default for Accordion {
     }
 }
 
+/// A section's body, built only while the section is open.
+type Content = Box<dyn FnOnce(&Kit) -> El>;
+
 /// One collapsible section whose content is built only while it is open: the Windows 7
 /// expander a settings pane or a wizard step is made of.
 ///
@@ -151,19 +154,19 @@ impl Default for Accordion {
 /// closure runs only on the frames where the section is open, so a closed section costs
 /// nothing to build. Set `badge` to keep a count on the header row.
 ///
-/// \`\`\`ignore
+/// ```ignore
 /// Disclosure::new("Advanced", s.advanced)
 ///     .badge("3")
 ///     .on_toggle(|s: &mut App| s.advanced = !s.advanced)
 ///     .content(|k| text("Retries").font(k.ty.small).color(k.c.text_muted))
 ///     .build(&Kit::win7(false));
-/// \`\`\`
+/// ```
 pub struct Disclosure {
     title: String,
     open: bool,
     badge: Option<String>,
     state: State,
-    content: Option<Box<dyn FnOnce(&Kit) -> El>>,
+    content: Option<Content>,
     children: Vec<El>,
     acts: Acts,
 }
@@ -305,12 +308,7 @@ mod tests {
                     .build(&k)
                     .key("advanced"),
             )
-            .child(
-                Disclosure::new("Closed", s.1)
-                    .content(|_| text("never built").key("never"))
-                    .build(&k)
-                    .key("closed"),
-            )
+            .child(Disclosure::new("Closed", s.1).content(|_| text("never built").key("never")).build(&k).key("closed"))
     }
 
     #[test]
@@ -369,5 +367,29 @@ mod tests {
             })
             .build(&k);
         assert_eq!(opened.get(), 1, "an open section runs it once, at build time");
+    }
+
+    fn dark_view(_: &(), _: &mut Cx<()>) -> El {
+        let k = Kit::win7(true);
+        col().w_full().child(
+            Disclosure::new("Advanced", true)
+                .content(|k| text("Retries").key("retries").font(k.ty.small).color(k.c.text_muted))
+                .build(&k)
+                .key("advanced"),
+        )
+    }
+
+    #[test]
+    fn the_dark_kit_paints_an_opaque_header() {
+        let mut rt = Runtime::new((), dark_view, (320.0, 160.0), Env::new(true, 1.0));
+        rt.frame(0.0);
+        let els = rt.elements();
+        let at = |key: &str| els.iter().find(|e| e.key.as_deref() == Some(key)).cloned();
+        let k = Kit::win7(true);
+        let header = at("disclosure-header").unwrap_or_else(|| panic!("no header"));
+        assert_eq!(header.fill, k.c.layer_02);
+        assert_eq!(header.fill.a, 1.0, "an opaque header");
+        assert_eq!(at("disclosure-title").unwrap_or_else(|| panic!("no title")).text_color, Some(k.c.text_base));
+        assert_eq!(at("retries").unwrap_or_else(|| panic!("no body")).text_color, Some(k.c.text_muted));
     }
 }

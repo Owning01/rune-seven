@@ -4,7 +4,7 @@
 //! The value is owned by the app: the control reports every change through [`Slider::on_change`]
 //! or [`NumberInput::on_change`], and the next frame draws whatever the app kept.
 //!
-//! \`\`\`ignore
+//! ```ignore
 //! Slider::new(s.volume).range(0.0, 100.0).step(1.0).show_value(true)
 //!     .on_change(|s: &mut App, v| s.volume = v)
 //!     .build(&Kit::win7(false));
@@ -12,13 +12,16 @@
 //! NumberInput::new(s.copies).min(1.0).max(99.0).suffix("copies")
 //!     .on_change(|s: &mut App, v| s.copies = v)
 //!     .build(&Kit::win7(false));
-//! \`\`\`
+//! ```
 
 use std::rc::Rc;
 
 use rune::{Cursor, Drag, El, Key, KeyEvent, TextStyle, Tx, col, el, row, spacer, text};
 
 use crate::{Kit, State, press_over, shadows};
+
+/// What a value control tells the app: the state and the value it settled on.
+type ChangeFn<S> = Rc<dyn Fn(&mut S, f32)>;
 
 /// The grip's width in points.
 const GRIP_W: f32 = 12.0;
@@ -124,7 +127,7 @@ pub struct Slider<S = ()> {
     width: f32,
     show_value: bool,
     label: Option<String>,
-    change: Option<Rc<dyn Fn(&mut S, f32)>>,
+    change: Option<ChangeFn<S>>,
     state: State,
 }
 
@@ -230,9 +233,9 @@ impl<S: 'static> Slider<S> {
                 );
             }
             if self.show_value {
-                header = header.child(spacer()).child(
-                    text(number(limits.value)).key("slider-value").font(k.ty.small_medium).color(c.text_base),
-                );
+                header = header
+                    .child(spacer())
+                    .child(text(number(limits.value)).key("slider-value").font(k.ty.small_medium).color(c.text_base));
             }
             root = root.child(header);
         }
@@ -249,8 +252,7 @@ impl<S: 'static> Slider<S> {
             .clip_soft(0.0)
             .a11y_hidden()
             .child(
-                el()
-                    .key("slider-fill")
+                el().key("slider-fill")
                     .h_full()
                     .w((width - 2.0) * fraction)
                     .radius(1.0)
@@ -274,21 +276,15 @@ impl<S: 'static> Slider<S> {
         for i in 0..3 {
             bars = bars.child(el().key(format!("slider-bar{i}")).w(1.0).h(6.0).fill(bars_ink).a11y_hidden());
         }
-        let mut track = el()
-            .key("slider-track")
-            .w(width)
-            .h(TRACK_H)
-            .a11y_hidden()
-            .child(rail)
-            .child(grip.child(bars));
+        let mut track = el().key("slider-track").w(width).h(TRACK_H).a11y_hidden().child(rail).child(grip.child(bars));
 
         if enabled && self.change.is_some() {
             track = track.cursor(Cursor::Pointer);
         }
         let mut root = root;
         if enabled {
-            root = root.focusable(true).focus_ring(2.0, 2.0, c.border_focus);
             if let Some(change) = self.change {
+                root = root.focusable(true).focus_ring(2.0, 2.0, c.border_focus);
                 let drag_change = change.clone();
                 let key_change = change;
                 let spec = limits;
@@ -299,7 +295,7 @@ impl<S: 'static> Slider<S> {
                     let w = if drag.w > 0.0 { drag.w } else { width };
                     drag_change(s, spec.at(fraction_at(drag.x, w)));
                 });
-                root = root.on_key(move |s: &mut S, ev: &KeyEvent, _tx: &mut Tx| match ev.key {
+                root = root.on_key(move |s: &mut S, ev: &KeyEvent, _tx: &mut Tx| match &ev.key {
                     Key::Left | Key::Down => {
                         key_change(s, spec.nudged(-1));
                         true
@@ -352,7 +348,7 @@ pub struct NumberInput<S = ()> {
     prefix: Option<String>,
     suffix: Option<String>,
     width: f32,
-    change: Option<Rc<dyn Fn(&mut S, f32)>>,
+    change: Option<ChangeFn<S>>,
     state: State,
 }
 
@@ -433,6 +429,8 @@ impl<S: 'static> NumberInput<S> {
         let limits = Limits::new(self.min, self.max, if self.step > 0.0 { self.step } else { 1.0 }, self.value);
         let width = if self.width.is_finite() && self.width >= 64.0 { self.width } else { 120.0 };
         let name = self.suffix.clone().unwrap_or_else(|| "Value".to_owned());
+        // Only a control that reports changes takes the focus and the keys.
+        let live = enabled && self.change.is_some();
 
         let mut root = row()
             .key("number-input")
@@ -455,7 +453,7 @@ impl<S: 'static> NumberInput<S> {
                 .role("button")
                 .label(label.to_owned())
                 .help(label.to_owned())
-                .focusable(enabled)
+                .focusable(live)
                 .focus_ring(2.0, 0.0, c.border_focus)
                 .w(20.0)
                 .center()
@@ -471,18 +469,10 @@ impl<S: 'static> NumberInput<S> {
             plus = plus.disabled(true);
         }
 
-        let mut value_cell = row()
-            .key("number-value")
-            .grow(1.0)
-            .shrink()
-            .min_w(0.0)
-            .gap(3.0)
-            .center()
-            .px(6.0);
+        let mut value_cell = row().key("number-value").grow(1.0).shrink().min_w(0.0).gap(3.0).center().px(6.0);
         if let Some(prefix) = &self.prefix {
-            value_cell = value_cell.child(
-                text(prefix.clone()).key("number-prefix").font(k.ty.small).color(c.text_muted).a11y_hidden(),
-            );
+            value_cell = value_cell
+                .child(text(prefix.clone()).key("number-prefix").font(k.ty.small).color(c.text_muted).a11y_hidden());
         }
         value_cell = value_cell.child(
             text(number(limits.value))
@@ -492,14 +482,11 @@ impl<S: 'static> NumberInput<S> {
                 .a11y_hidden(),
         );
         if let Some(suffix) = &self.suffix {
-            value_cell = value_cell.child(
-                text(suffix.clone()).key("number-suffix").font(k.ty.small).color(c.text_muted).a11y_hidden(),
-            );
+            value_cell = value_cell
+                .child(text(suffix.clone()).key("number-suffix").font(k.ty.small).color(c.text_muted).a11y_hidden());
         }
 
-        if enabled
-            && let Some(change) = &self.change
-        {
+        if enabled && let Some(change) = &self.change {
             let spec = limits;
             let down = change.clone();
             let up = change.clone();
@@ -515,8 +502,8 @@ impl<S: 'static> NumberInput<S> {
             .child(plus);
 
         if enabled {
-            root = root.focusable(true);
             if let Some(change) = self.change {
+                root = root.focusable(true).focus_ring(2.0, 1.0, c.border_focus);
                 let spec = limits;
                 let keys = change;
                 root = root.on_key(move |s: &mut S, ev: &KeyEvent, _tx: &mut Tx| match &ev.key {
@@ -625,7 +612,10 @@ mod tests {
         let grip = at("slider-grip").unwrap_or_else(|| panic!("no grip"));
         assert_eq!(rail.rect[3], 6.0, "the rail is 6 points thick");
         assert_eq!(grip.rect[2], 12.0);
-        assert!((grip.rect[0] - (rail.rect[0] + (rail.rect[2] - 12.0) * 0.25)).abs() < 1.5, "the grip sits at a quarter");
+        assert!(
+            (grip.rect[0] - (rail.rect[0] + (rail.rect[2] - 12.0) * 0.25)).abs() < 1.5,
+            "the grip sits at a quarter"
+        );
         assert!(rail.rect[0] <= grip.rect[0] && grip.rect[0] + grip.rect[2] <= rail.rect[0] + rail.rect[2] + 0.5);
     }
 
@@ -634,11 +624,13 @@ mod tests {
         let mut rt = Runtime::new(App::default(), view, (320.0, 160.0), Env::new(false, 1.0));
         rt.frame(0.0);
         let (rect, _) = rt.presented("slider-track").unwrap_or_else(|| panic!("no track"));
-        let (x, y) = (rect[0] + rect[2] * 0.75, rect[1] + rect[3] * 0.5);
+        // The grip's centre travels the width less its own 12 points, half of them either side.
+        let x = rect[0] + 6.0 + (rect[2] - 12.0) * 0.75;
+        let y = rect[1] + rect[3] * 0.5;
         rt.pointer_down(x, y);
         rt.pointer_up(x, y);
         rt.frame(0.0);
-        assert!((rt.state.volume - 75.0).abs() <= 1.0, "a press three quarters along reads 75, got {}", rt.state.volume);
+        assert_eq!(rt.state.volume, 75.0, "a press three quarters along reads 75");
     }
 
     #[test]
@@ -703,5 +695,31 @@ mod tests {
             .items_start()
             .child(Slider::new(f32::NAN).range(10.0, -10.0).step(-3.0).build(&k).key("weird"))
             .child(NumberInput::new(f32::INFINITY).min(9.0).max(1.0).build(&k).key("input"))
+    }
+
+    fn dark_view(_: &(), _: &mut Cx<()>) -> El {
+        let k = Kit::win7(true);
+        col()
+            .items_start()
+            .gap(12.0)
+            .child(Slider::new(0.5).label("Volume").show_value(true).build(&k).key("volume"))
+            .child(NumberInput::new(2.0).suffix("copies").build(&k).key("copies"))
+    }
+
+    #[test]
+    fn the_dark_kit_paints_the_rail_grip_and_box_opaque() {
+        let mut rt = Runtime::new((), dark_view, (320.0, 160.0), Env::new(true, 1.0));
+        rt.frame(0.0);
+        let els = rt.elements();
+        let at = |key: &str| els.iter().find(|e| e.key.as_deref() == Some(key)).cloned();
+        let k = Kit::win7(true);
+        let rail = at("slider-rail").unwrap_or_else(|| panic!("no rail"));
+        assert_eq!(rail.fill, k.c.layer_02);
+        assert_eq!(rail.fill.a, 1.0, "an opaque rail");
+        assert_eq!(at("slider-grip").unwrap_or_else(|| panic!("no grip")).fill, k.c.knob);
+        let box_ = at("copies").unwrap_or_else(|| panic!("no box"));
+        assert_eq!(box_.fill, k.c.bg_base);
+        assert_eq!(box_.fill.a, 1.0, "an opaque box");
+        assert_eq!(at("number-text").unwrap_or_else(|| panic!("no value")).text.as_deref(), Some("2"));
     }
 }

@@ -74,7 +74,7 @@ impl WindowTitlebar {
     }
 
     /// The app icon at the left edge, before the title: the common case of [`Self::leading`].
-    pub fn icon(mut self, e: El) -> Self {
+    pub fn icon(self, e: El) -> Self {
         self.leading(e)
     }
 
@@ -277,7 +277,7 @@ mod tests {
 
     fn compact_view(_: &(), _: &mut Cx<()>) -> El {
         let k = Kit::win7(false);
-        let bar = WindowTitlebar::new("Tool").compact(true).icon(rune::el().key("app-icon").size(16.0, 16.0)).build(&k);
+        let bar = WindowTitlebar::new("Tool").compact(true).icon(rune::el().size(16.0, 16.0)).build(&k);
         col().items_start().child(bar)
     }
 
@@ -295,8 +295,8 @@ mod tests {
             let b = at(key).unwrap_or_else(|| panic!("no {key}"));
             assert_eq!((b.rect[2], b.rect[3]), (36.0, COMPACT_HEIGHT), "{key} hit target");
         }
-        assert!(at("win-leading").is_some(), ".icon is .leading");
-        assert!(at("app-icon").is_some());
+        let leading = at("win-leading").unwrap_or_else(|| panic!(".icon is .leading"));
+        assert_eq!((leading.rect[2], leading.rect[3]), (16.0, 16.0), "the app icon draws at its size");
         // `.compact(false)` restores the full-size bar.
         let full = WindowTitlebar::new("Tool").compact(true).compact(false);
         assert_eq!(full.height, DEFAULT_HEIGHT);

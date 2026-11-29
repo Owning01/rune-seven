@@ -1,4 +1,4 @@
-//! Badge / tag (\`@opencode/ui\` data-display/badge), Divider (layout/divider), filter chips, status
+//! Badge / tag (`@opencode/ui` data-display/badge), Divider (layout/divider), filter chips, status
 //! dots and keyboard keycaps, drawn opaque for Windows 7 at 96 DPI.
 
 use rune::{Color, El, TextStyle, el, icon, row, text};
@@ -122,7 +122,8 @@ impl Badge {
     }
 }
 
-/// A filter chip: text in a bordered capsule, with an optional `×` that removes it.
+/// A filter chip: text in a bordered capsule, with an optional `×` that removes it. The chip
+/// reports itself as a list item, so it belongs in a list ("Filtros").
 ///
 /// ```ignore
 /// Tag::new("Open").on_remove(|s: &mut Filters| s.drop("open")).build(&kit)
@@ -288,7 +289,8 @@ impl Kbd {
         let mut root = row().key("kbd").role("group").label(self.keys.clone()).gap(2.0).center_y();
         for (i, part) in self.parts().into_iter().enumerate() {
             if i > 0 {
-                root = root.child(text("+").key(format!("kbd-join{i}")).font(k.ty.small).color(c.text_faint).a11y_hidden());
+                root = root
+                    .child(text("+").key(format!("kbd-join{i}")).font(k.ty.small).color(c.text_faint).a11y_hidden());
             }
             let fill = c.bg_button_neutral;
             root = root.child(
@@ -403,5 +405,31 @@ mod tests {
         assert_eq!(keys[0].rect[3], 18.0);
         assert!(keys[1].rect[0] > keys[0].rect[0] + keys[0].rect[2] - 1.0, "caps sit side by side");
         assert_eq!(at("kbd").unwrap_or_else(|| panic!("no kbd")).label.as_deref(), Some("Ctrl+Shift+S"));
+    }
+
+    fn dark_view(_: &(), _: &mut Cx<()>) -> El {
+        let k = Kit::win7(true);
+        col()
+            .items_start()
+            .gap(8.0)
+            .child(Tag::new("Open").tone(BadgeTone::Neutral).build(&k).key("tag"))
+            .child(Kbd::new("F5").build(&k).key("kbd"))
+            .child(StatusDot::new(DotStatus::Offline).build(&k).key("dot"))
+    }
+
+    #[test]
+    fn the_dark_kit_keeps_chips_and_caps_opaque() {
+        let mut rt = Runtime::new((), dark_view, (320.0, 160.0), Env::new(true, 1.0));
+        rt.frame(0.0);
+        let els = rt.elements();
+        let at = |key: &str| els.iter().find(|e| e.key.as_deref() == Some(key)).cloned();
+        let k = Kit::win7(true);
+        let tag = at("tag").unwrap_or_else(|| panic!("no tag"));
+        assert_eq!(tag.fill.a, 1.0, "the chip is opaque on a dark window");
+        assert_eq!(tag.fill, k.c.layer_02);
+        let cap = at("kbd-key0").unwrap_or_else(|| panic!("no cap"));
+        assert_eq!(cap.fill, k.c.bg_button_neutral);
+        assert_eq!(cap.fill.a, 1.0);
+        assert_eq!(at("status-disc").unwrap_or_else(|| panic!("no disc")).fill, k.c.icon_faint);
     }
 }

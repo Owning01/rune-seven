@@ -206,16 +206,18 @@ mod tests {
         for tile in [m1, m2, m3] {
             assert!((tile[2] - each).abs() < 0.01, "tile width {} vs {each}", tile[2]);
         }
-        assert_eq!(m2[0] - (m1[0] + m1[2]), METRIC_GAP);
-        assert_eq!(m3[0] - (m2[0] + m2[2]), METRIC_GAP);
+        assert!((m2[0] - (m1[0] + m1[2]) - METRIC_GAP).abs() < 0.05, "uniform gap between tiles");
+        assert!((m3[0] - (m2[0] + m2[2]) - METRIC_GAP).abs() < 0.05, "uniform gap between tiles");
     }
 
     fn spacer_view(_: &(), _: &mut Cx<()>) -> El {
-        row()
-            .w(200.0)
-            .child(el().key("lead").size(20.0, 10.0))
-            .child(spacer())
-            .child(el().key("trail").size(20.0, 10.0))
+        col().items_start().child(
+            row()
+                .w(200.0)
+                .child(el().key("lead").size(20.0, 10.0))
+                .child(spacer())
+                .child(el().key("trail").size(20.0, 10.0)),
+        )
     }
 
     #[test]

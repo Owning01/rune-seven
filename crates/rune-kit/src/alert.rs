@@ -1,14 +1,14 @@
 //! Inline alerts for a Windows 7 window: a 3 point accent bar, a title, a message, an optional
 //! action and an optional close button, over the role's own surface.
 //!
-//! \`\`\`ignore
+//! ```ignore
 //! Banner::new("Update available")
 //!     .tone(AlertTone::Info)
 //!     .message("Version 2.4 is ready to install.")
 //!     .action("Install", |s: &mut App| s.install())
 //!     .on_dismiss(|s: &mut App| s.notice = None)
 //!     .build(&Kit::win7(false));
-//! \`\`\`
+//! ```
 
 use rune::{Color, El, col, el, icon, row, text};
 
@@ -101,13 +101,10 @@ impl Banner {
         let accent = if inverted { k.on(Color::BLACK.alpha(0.3), state.bg) } else { state.icon };
         let border = if inverted { k.on(Color::BLACK.alpha(0.25), state.bg) } else { state.border };
 
-        let mut body = col().key("banner-body").grow(1.0).shrink().min_w(0.0).gap(2.0).px(10.0).py(8.0).child(
-            text(self.title.clone())
-                .key("banner-title")
-                .font(k.ty.ui_medium)
-                .color(title_ink)
-                .a11y_hidden(),
-        );
+        let mut body =
+            col().key("banner-body").grow(1.0).shrink().min_w(0.0).gap(2.0).px(10.0).py(8.0).child(
+                text(self.title.clone()).key("banner-title").font(k.ty.ui_medium).color(title_ink).a11y_hidden(),
+            );
         if let Some(message) = &self.message {
             body = body.child(
                 text(message.clone()).key("banner-message").font(k.ty.ui_compact).color(body_ink).wrap().a11y_hidden(),
@@ -149,8 +146,7 @@ impl Banner {
             .border(1.0, border)
             .clip_soft(0.0)
             .child(
-                el()
-                    .key("banner-accent")
+                el().key("banner-accent")
                     .w(3.0)
                     .corners([k.radius.sm, 0.0, 0.0, k.radius.sm])
                     .fill(accent)
@@ -255,9 +251,36 @@ mod tests {
         let banner = at("danger").unwrap_or_else(|| panic!("no banner"));
         assert_eq!(banner.role, "alert");
         assert_eq!(banner.fill, k.c.danger.bg);
-        let title = els.iter().find(|e| e.key.as_deref() == Some("banner-title") && e.text.as_deref() == Some("Sync failed"));
+        let title =
+            els.iter().find(|e| e.key.as_deref() == Some("banner-title") && e.text.as_deref() == Some("Sync failed"));
         let title = title.unwrap_or_else(|| panic!("no danger title"));
         assert_eq!(title.text_color, Some(k.c.danger.fg), "white on Windows' red");
         assert!(banner.rect[3] > 34.0, "a banner is taller than its border");
+    }
+
+    fn dark_view(_: &(), _: &mut Cx<()>) -> El {
+        let k = Kit::win7(true);
+        col()
+            .w_full()
+            .child(Banner::new("Heads up").message("Two files changed.").tone(AlertTone::Info).build(&k).key("info"))
+    }
+
+    #[test]
+    fn the_dark_kit_inverts_the_banners_ink() {
+        let mut rt = Runtime::new((), dark_view, (420.0, 160.0), Env::new(true, 1.0));
+        rt.frame(0.0);
+        let els = rt.elements();
+        let at = |key: &str| els.iter().find(|e| e.key.as_deref() == Some(key)).cloned();
+        let k = Kit::win7(true);
+        let banner = at("info").unwrap_or_else(|| panic!("no banner"));
+        assert_eq!(banner.fill, k.c.info.bg);
+        assert_eq!(banner.fill.a, 1.0, "the surface is opaque");
+        assert!(banner.fill.luminance() < 0.3, "a dark window's info surface is dark");
+        assert_eq!(
+            at("banner-message").unwrap_or_else(|| panic!("no message")).text_color,
+            Some(k.c.info.fg),
+            "the message takes the role's light ink"
+        );
+        assert_eq!(at("banner-title").unwrap_or_else(|| panic!("no title")).text_color, Some(k.c.info.fg));
     }
 }

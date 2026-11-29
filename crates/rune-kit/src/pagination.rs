@@ -1,20 +1,23 @@
 //! A pagination bar for a Windows 7 list: a summary of the rows on screen, the page numbers
 //! with an ellipsis when there are many, and `Anterior` / `Siguiente`.
 //!
-//! \`\`\`ignore
+//! ```ignore
 //! PaginationBar::new(s.page, pages, 240, 20)
 //!     .on_page(|s: &mut App, page| s.page = page)
 //!     .build(&Kit::win7(false));
-//! \`\`\`
+//! ```
 
 use std::rc::Rc;
 
-use rune::{El, Key, row, text};
+use rune::{Align, El, Key, row, text};
 
 use crate::{Kit, press_over};
 
 /// How many page buttons fit before the numbers fold into an ellipsis.
 const MAX_BUTTONS: usize = 7;
+
+/// What a page request tells the app: the state and the page it asked for.
+type PageFn<S> = Rc<dyn Fn(&mut S, usize)>;
 
 /// The page numbers a bar shows for `page` of `total`, with `None` where an ellipsis stands in.
 fn window(page: usize, total: usize) -> Vec<Option<usize>> {
@@ -42,8 +45,11 @@ fn window(page: usize, total: usize) -> Vec<Option<usize>> {
 /// One page button: the current page filled with the accent, the others on the neutral fill.
 fn page_button(k: &Kit, page: usize, current: bool, total: usize) -> El {
     let c = &k.c;
-    let (fill, ink, border) =
-        if current { (c.bg_accent, c.text_contrast, c.bg_accent) } else { (c.bg_button_neutral, c.text_base, c.border_base) };
+    let (fill, ink, border) = if current {
+        (c.bg_accent, c.text_contrast, c.bg_accent)
+    } else {
+        (c.bg_button_neutral, c.text_base, c.border_base)
+    };
     let label = if current { format!("Page {page}, current page") } else { format!("Page {page}") };
     let mut button = row()
         .key(format!("pagination-page{page}"))
@@ -94,7 +100,7 @@ pub struct PaginationBar<S = ()> {
     total_pages: usize,
     total_items: usize,
     page_size: usize,
-    go: Option<Rc<dyn Fn(&mut S, usize)>>,
+    go: Option<PageFn<S>>,
     label: Option<String>,
 }
 
@@ -165,7 +171,7 @@ impl<S: 'static> PaginationBar<S> {
         }
         root = root.child(previous);
 
-        for slot in window(page, total_pages) {
+        for (slot_index, slot) in window(page, total_pages).into_iter().enumerate() {
             root = match slot {
                 Some(number) => {
                     let current = number == page;
@@ -178,10 +184,11 @@ impl<S: 'static> PaginationBar<S> {
                 }
                 None => root.child(
                     text("…")
-                        .key("pagination-ellipsis")
+                        .key(format!("pagination-ellipsis{slot_index}"))
                         .font(k.ty.small)
                         .color(c.text_faint)
                         .w(16.0)
+                        .align(Align::Center)
                         .a11y_hidden(),
                 ),
             };
@@ -197,28 +204,30 @@ impl<S: 'static> PaginationBar<S> {
         // Page Up and Page Down walk the bar while it holds the keyboard, as a list does.
         if let Some(go) = go {
             let spec = (page, total_pages);
-            root = root.focusable(has_previous || has_next).on_key(move |s: &mut S, ev: &rune::KeyEvent, _tx: &mut rune::Tx| {
-                let (page, total) = spec;
-                match &ev.key {
-                    Key::PageUp | Key::Left if page > 1 => {
-                        go(s, page - 1);
-                        true
+            root = root.focusable(has_previous || has_next).on_key(
+                move |s: &mut S, ev: &rune::KeyEvent, _tx: &mut rune::Tx| {
+                    let (page, total) = spec;
+                    match &ev.key {
+                        Key::PageUp | Key::Left if page > 1 => {
+                            go(s, page - 1);
+                            true
+                        }
+                        Key::PageDown | Key::Right if page < total => {
+                            go(s, page + 1);
+                            true
+                        }
+                        Key::Home => {
+                            go(s, 1);
+                            true
+                        }
+                        Key::End => {
+                            go(s, total);
+                            true
+                        }
+                        _ => false,
                     }
-                    Key::PageDown | Key::Right if page < total => {
-                        go(s, page + 1);
-                        true
-                    }
-                    Key::Home => {
-                        go(s, 1);
-                        true
-                    }
-                    Key::End => {
-                        go(s, total);
-                        true
-                    }
-                    _ => false,
-                }
-            });
+                },
+            );
         }
         root
     }
@@ -245,10 +254,7 @@ mod tests {
         let k = Kit::win7(false);
         let page = if s.page == 0 { 4 } else { s.page };
         col().w_full().child(
-            PaginationBar::new(page, 10, 95, 10)
-                .on_page(|s: &mut App, page| s.page = page)
-                .build(&k)
-                .key("pagination"),
+            PaginationBar::new(page, 10, 95, 10).on_page(|s: &mut App, page| s.page = page).build(&k).key("pagination"),
         )
     }
 
@@ -271,11 +277,15 @@ mod tests {
         assert_eq!(current.fill, k.c.bg_accent, "the page you are on is the accent");
         assert_eq!(current.label.as_deref(), Some("Page 4, current page"));
         assert!(at("pagination-page1").is_some() && at("pagination-page10").is_some(), "both ends stay reachable");
-        assert_eq!(els.iter().filter(|e| e.key.as_deref() == Some("pagination-ellipsis")).count(), 2, "two folds");
+        let folds = els.iter().filter(|e| e.key.as_deref().is_some_and(|key| key.starts_with("pagination-ellipsis")));
+        assert_eq!(folds.count(), 2, "two folds");
         let previous = at("pagination-prev").unwrap_or_else(|| panic!("no prev"));
         let first = at("pagination-page1").unwrap_or_else(|| panic!("no page 1"));
         assert!(previous.rect[0] < first.rect[0], "Anterior leads the numbers");
-        assert!(at("pagination-next").unwrap_or_else(|| panic!("no next")).rect[0] > current.rect[0], "Siguiente follows them");
+        assert!(
+            at("pagination-next").unwrap_or_else(|| panic!("no next")).rect[0] > current.rect[0],
+            "Siguiente follows them"
+        );
     }
 
     #[test]
@@ -300,9 +310,13 @@ mod tests {
         rt.frame(0.0);
         let els = rt.elements();
         let at = |key: &str| els.iter().find(|e| e.key.as_deref() == Some(key)).cloned();
-        assert_eq!(at("pagination-summary").unwrap_or_else(|| panic!("no summary")).text.as_deref(), Some("Mostrando 1-10 de 95"));
+        assert_eq!(
+            at("pagination-summary").unwrap_or_else(|| panic!("no summary")).text.as_deref(),
+            Some("Mostrando 1-10 de 95")
+        );
         let previous = at("pagination-prev").unwrap_or_else(|| panic!("no prev"));
-        assert!(previous.opacity < 1.0, "Anterior fades on the first page");
+        assert!(!previous.focusable, "Anterior is out of reach on the first page");
+        assert!(at("pagination-next").unwrap_or_else(|| panic!("no next")).focusable);
         let numbers = window(1, 10);
         assert_eq!(numbers.first(), Some(&Some(1)));
         assert_eq!(numbers.last(), Some(&Some(10)));
@@ -313,20 +327,41 @@ mod tests {
         rt.frame(0.0);
         let els = rt.elements();
         let next = els.iter().find(|e| e.key.as_deref() == Some("pagination-next")).cloned();
-        assert!(next.unwrap_or_else(|| panic!("no next")).opacity < 1.0, "Siguiente fades on the last page");
+        assert!(!next.unwrap_or_else(|| panic!("no next")).focusable, "Siguiente is out of reach on the last page");
     }
 
     #[test]
     fn page_keys_walk_the_bar() {
         let mut rt = Runtime::new(App::default(), view, (520.0, 120.0), Env::new(false, 1.0));
         rt.frame(0.0);
-        let (x, y) = rt.find("pagination-page4").unwrap_or_else(|| panic!("no page 4"));
+        let (x, y) = rt.find("pagination-page3").unwrap_or_else(|| panic!("no page 3"));
         rt.pointer_down(x, y);
         rt.pointer_up(x, y);
         rt.frame(0.0);
-        assert_eq!(rt.state.page, 4);
+        assert_eq!(rt.state.page, 3);
         rt.key(KeyEvent { key: Key::PageDown, mods: Mods::default() });
         rt.frame(0.0);
-        assert_eq!(rt.state.page, 5);
+        assert_eq!(rt.state.page, 4, "Page Down takes the next page");
+    }
+
+    fn dark_view(_: &(), _: &mut Cx<()>) -> El {
+        let k = Kit::win7(true);
+        col().w_full().child(PaginationBar::new(3, 6, 55, 10).on_page(|_: &mut (), _| {}).build(&k).key("pagination"))
+    }
+
+    #[test]
+    fn the_dark_kit_paints_an_opaque_bar() {
+        let mut rt = Runtime::new((), dark_view, (520.0, 120.0), Env::new(true, 1.0));
+        rt.frame(0.0);
+        let els = rt.elements();
+        let at = |key: &str| els.iter().find(|e| e.key.as_deref() == Some(key)).cloned();
+        let k = Kit::win7(true);
+        let current = at("pagination-page3").unwrap_or_else(|| panic!("no current page"));
+        assert_eq!(current.fill, k.c.bg_accent);
+        assert_eq!(current.fill.a, 1.0, "the current page is opaque");
+        let other = at("pagination-page2").unwrap_or_else(|| panic!("no page 2"));
+        assert_eq!(other.fill, k.c.bg_button_neutral);
+        assert_eq!(other.fill.a, 1.0);
+        assert_eq!(at("pagination-summary").unwrap_or_else(|| panic!("no summary")).text_color, Some(k.c.text_muted));
     }
 }

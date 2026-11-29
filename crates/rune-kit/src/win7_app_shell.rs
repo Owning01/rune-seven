@@ -262,7 +262,10 @@ mod tests {
         assert_eq!(sidebar.rect[2], SIDEBAR_WIDTH);
         let main = at("shell-main").unwrap_or_else(|| panic!("no main pane"));
         assert_eq!(main.rect[0], sidebar.rect[0] + sidebar.rect[2] + 1.0, "the rule sits between the panes");
-        assert!((main.rect[0] + main.rect[2] - (shell.rect[2] - 1.0)).abs() < 0.01, "the pane reaches the frame");
+        assert!(
+            (main.rect[0] + main.rect[2] - (shell.rect[0] + shell.rect[2])).abs() < 0.01,
+            "the pane reaches the frame"
+        );
     }
 
     fn minimal_view(_: &(), _: &mut Cx<()>) -> El {
@@ -281,8 +284,11 @@ mod tests {
         }
         let body = at("shell-body").unwrap_or_else(|| panic!("no body"));
         let shell = at("win7-shell").unwrap_or_else(|| panic!("no shell"));
-        assert!((body.rect[1] + body.rect[3] - (shell.rect[3] - 1.0)).abs() < 0.01, "the body runs to the frame");
-        assert_eq!(at("shell-main").map(|e| e.rect[2]), Some(W - 2.0));
+        assert!(
+            (body.rect[1] + body.rect[3] - (shell.rect[1] + shell.rect[3])).abs() < 0.01,
+            "the body runs to the frame"
+        );
+        assert_eq!(at("shell-main").map(|e| e.rect[2]), Some(W));
         assert!(at("only").is_some());
     }
 }

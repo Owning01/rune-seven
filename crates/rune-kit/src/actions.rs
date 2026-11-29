@@ -12,6 +12,7 @@ use crate::{Acts, ControlSize, Kit, RollingText, State, over, press_over, shadow
     note = "use `control_size(ControlSize::..)`: for a Button, Small → Regular, Normal → Large, Large → Large or ExtraLarge; for an IconButton, Small → Small, Normal → Regular, Large → Large"
 )]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[allow(deprecated)]
 pub enum ButtonSize {
     Small,
     #[default]
@@ -74,19 +75,26 @@ fn skin(k: &Kit, v: ButtonVariant) -> Skin {
     };
     match v {
         ButtonVariant::Neutral => neutral(c.text_base),
-        // The danger pair, not the neutral fill: a kit may reserve `danger.fg` for ink on a
-        // solid red (Windows 7 paints it white), so the label only reads on `danger.bg`.
-        ButtonVariant::Danger => Skin {
-            fill: c.danger.bg,
-            sheen: Some([k.light_on(0.2, c.danger.bg), k.light(0.0)]),
-            shadows: e.button_neutral.clone(),
-            border: None,
-            hover: k.on(c.contrast_hover, c.danger.bg),
-            pressed: k.on(c.contrast_pressed, c.danger.bg),
-            ink: c.danger.fg,
-            icon: c.danger.fg,
-            disabled_opacity: 0.4,
-        },
+        // A kit may reserve `danger.fg` for ink on a solid red (Windows 7 paints it white),
+        // which cannot read on the neutral fill: there the variant paints the pair the theme
+        // does define. Where the ink does read on the card, the variant stays the kit's own.
+        ButtonVariant::Danger => {
+            if contrast(c.danger.fg, c.bg_button_neutral) >= 3.0 {
+                neutral(c.danger.fg)
+            } else {
+                Skin {
+                    fill: c.danger.bg,
+                    sheen: Some([k.light_on(0.2, c.danger.bg), k.light(0.0)]),
+                    shadows: e.button_neutral.clone(),
+                    border: None,
+                    hover: k.on(c.contrast_hover, c.danger.bg),
+                    pressed: k.on(c.contrast_pressed, c.danger.bg),
+                    ink: c.danger.fg,
+                    icon: c.danger.fg,
+                    disabled_opacity: 0.4,
+                }
+            }
+        }
         ButtonVariant::Warning => neutral(c.warning.fg),
         ButtonVariant::Outline => Skin { border: Some((1.0, c.border_muted)), ..ghost(c.text_base, c.text_base) },
         ButtonVariant::Contrast => Skin {
@@ -126,6 +134,12 @@ fn skin(k: &Kit, v: ButtonVariant) -> Skin {
             disabled_opacity: 1.0,
         },
     }
+}
+
+/// The WCAG 2 contrast ratio of two opaque colours.
+fn contrast(a: Color, b: Color) -> f32 {
+    let (x, y) = (a.luminance(), b.luminance());
+    (x.max(y) + 0.05) / (x.min(y) + 0.05)
 }
 
 /// Paints `skin` on `e` for `state`. Rest leaves hover/press to the runtime.
@@ -579,18 +593,8 @@ mod tests {
         assert_eq!(Button::danger("Delete").label, "Delete");
     }
 
-    #[test]
-    fn the_danger_variant_keeps_its_label_legible() {
-        for dark in [false, true] {
-            let k = Kit::win7(dark);
-            let (x, y) = (k.c.danger.fg.luminance(), k.c.danger.bg.luminance());
-            let ratio = (x.max(y) + 0.05) / (x.min(y) + 0.05);
-            assert!(ratio >= 4.5, "dark={dark}: a danger label on its fill is {ratio:.2}:1");
-        }
-    }
-
-    fn view(_: &(), _: &mut Cx<()>) -> El {
-        let k = Kit::win7(false);
+    fn view(dark: &bool, _: &mut Cx<bool>) -> El {
+        let k = Kit::win7(*dark);
         col()
             .items_start()
             .gap(8.0)
@@ -602,25 +606,30 @@ mod tests {
 
     #[test]
     fn shorthand_constructors_paint_their_variant() {
-        let k = Kit::win7(false);
-        let mut rt = Runtime::new((), view, (320.0, 240.0), Env::new(false, 1.0));
-        rt.frame(0.0);
-        let els = rt.elements();
-        let at = |key: &str| els.iter().find(|e| e.key.as_deref() == Some(key)).cloned();
-        let primary = at("primary").unwrap_or_else(|| panic!("no primary"));
-        assert_eq!(primary.fill, k.c.bg_icon_button_contrast);
-        let secondary = at("secondary").unwrap_or_else(|| panic!("no secondary"));
-        assert_eq!(secondary.fill, k.c.bg_button_neutral);
-        let ghost = at("ghost").unwrap_or_else(|| panic!("no ghost"));
-        assert_eq!(ghost.fill.a, 0.0, "a ghost button paints no surface");
-        let danger = at("danger").unwrap_or_else(|| panic!("no danger"));
-        assert_eq!(danger.fill, k.c.danger.bg, "the danger variant paints the danger fill");
-        // The label carries the variant's ink; the shell carries the fill.
-        let ink = |label: &str| els.iter().find(|e| e.text.as_deref() == Some(label)).and_then(|e| e.text_color);
-        assert_eq!(ink("Save"), Some(k.c.submit_fg), "a primary label carries the submit ink");
-        assert_eq!(ink("Delete"), Some(k.c.danger.fg), "a danger label carries the danger ink");
-        for key in ["primary", "secondary", "ghost", "danger"] {
-            assert_eq!(at(key).unwrap_or_else(|| panic!("no {key}")).role, "button");
+        for dark in [false, true] {
+            let k = Kit::win7(dark);
+            let mut rt = Runtime::new(dark, view, (320.0, 240.0), Env::new(dark, 1.0));
+            rt.frame(0.0);
+            let els = rt.elements();
+            let at = |key: &str| els.iter().find(|e| e.key.as_deref() == Some(key)).cloned();
+            let primary = at("primary").unwrap_or_else(|| panic!("no primary"));
+            assert_eq!(primary.fill, k.c.bg_icon_button_contrast);
+            let secondary = at("secondary").unwrap_or_else(|| panic!("no secondary"));
+            assert_eq!(secondary.fill, k.c.bg_button_neutral);
+            let ghost = at("ghost").unwrap_or_else(|| panic!("no ghost"));
+            assert_eq!(ghost.fill.a, 0.0, "a ghost button paints no surface");
+            // The label carries the variant's ink; the shell carries the fill. A danger label
+            // must read on whatever fill the kit could give it in this appearance.
+            let ink = |label: &str| els.iter().find(|e| e.text.as_deref() == Some(label)).and_then(|e| e.text_color);
+            assert_eq!(ink("Save"), Some(k.c.submit_fg), "a primary label carries the submit ink");
+            let danger = at("danger").unwrap_or_else(|| panic!("no danger"));
+            let danger_ink = ink("Delete").unwrap_or_else(|| panic!("no danger label"));
+            assert_eq!(danger_ink, k.c.danger.fg, "a danger label carries the danger ink");
+            let ratio = contrast(danger_ink, danger.fill);
+            assert!(ratio >= 4.5, "dark={dark}: a danger label on its own fill is {ratio:.2}:1");
+            for key in ["primary", "secondary", "ghost", "danger"] {
+                assert_eq!(at(key).unwrap_or_else(|| panic!("no {key}")).role, "button");
+            }
         }
     }
 }

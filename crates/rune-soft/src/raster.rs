@@ -263,6 +263,7 @@ pub(crate) fn raster_instance(
 
 /// The per-pixel loop shared by every kind. The fast paths skip it only where
 /// they cannot prove a pixel both opaque and fully inside a hard clip.
+#[allow(clippy::too_many_arguments)] // Same frame context as `raster_instance`.
 fn general_loop(
     inst: &SoftInstance,
     target: &mut Target<'_>,
@@ -451,6 +452,7 @@ fn general_loop(
 /// Test-only entry point that always takes the per-pixel loop, so a fast path
 /// can be compared against the reference implementation of the same shader.
 #[cfg(test)]
+#[allow(clippy::too_many_arguments)] // Mirrors `raster_instance`.
 pub(crate) fn render_general(
     inst: &SoftInstance,
     pixels: &mut [u32],

@@ -869,7 +869,8 @@ mod tests {
     #[test]
     fn the_window_maximized_state_reaches_the_view() {
         fn view(_: &u32, cx: &mut Cx<u32>) -> El {
-            el().key("glyph").size(if cx.is_maximized() { 40.0 } else { 10.0 }, 10.0)
+            let glyph = if cx.is_maximized() { 40.0 } else { 10.0 };
+            crate::row().size(100.0, 40.0).child(el().key("glyph").size(glyph, 10.0))
         }
         let mut rt = Runtime::new(0, view, (100.0, 100.0), Env::default());
         rt.frame(0.0);
@@ -877,6 +878,7 @@ mod tests {
         assert_eq!(rt.presented("glyph").expect("the view drew it").0[2], 10.0);
         rt.set_maximized(true);
         rt.frame(0.1);
+        rt.frame(5.0);
         assert!(rt.is_maximized());
         assert_eq!(rt.presented("glyph").expect("the view drew it").0[2], 40.0);
     }

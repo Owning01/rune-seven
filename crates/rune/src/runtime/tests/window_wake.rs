@@ -204,15 +204,17 @@ fn a_maximize_change_reaches_the_view_and_rebuilds_it() {
     let width = |rt: &Runtime<()>| rt.presented("glyph").unwrap().0[2];
     assert!(!rt.is_maximized(), "a window opens restored");
     assert_eq!(width(&rt), 20.0);
+    rt.set_maximized(false);
+    assert!(!rt.stale(), "setting the state it has changes nothing");
     rt.set_maximized(true);
     assert!(rt.stale(), "a new state asks for the frame that shows it");
     rt.frame(0.1);
+    rt.frame(5.0);
     assert!(rt.is_maximized());
     assert_eq!(width(&rt), 60.0, "the view read the maximized state");
-    rt.set_maximized(true);
-    assert!(!rt.stale(), "setting the state it has changes nothing");
     rt.set_maximized(false);
-    rt.frame(0.2);
+    rt.frame(5.1);
+    rt.frame(10.0);
     assert!(!rt.is_maximized());
     assert_eq!(width(&rt), 20.0, "restoring brings the other glyph back");
 }

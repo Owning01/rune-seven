@@ -14,7 +14,8 @@ const STEADY: Duration = Duration::from_secs(1);
 
 /// Rasterizes one frame into the GDI DIB. Page 0 of the glyph atlas is `atlas.data`; secondary
 /// shelf pages follow in `atlas.pages`. `Instance` and `SoftInstance` have the same 128-byte
-/// ABI, so the stream passes through at zero cost.
+/// ABI, so the stream passes through at zero cost. `renderer.damage().dirty_rects()` names the
+/// boxes that changed, for the caller's `present_rects`.
 #[cfg(all(target_os = "windows", feature = "software-backend"))]
 pub(super) fn paint_software<S: 'static>(rt: &Runtime<S>, gdi: &mut rune_soft::GdiSurface, renderer: &mut rune_soft::SoftRenderer) -> rune_soft::FrameStats {
     let atlas = &rt.text.atlas;
@@ -443,8 +444,23 @@ impl<S: 'static> Host<S> {
                 *width = w;
                 *height = h;
                 let stats = paint_software(&self.rt, gdi, renderer);
-                let rect = if full_present.get() { None } else { stats.dirty_rect };
-                if let Err(error) = gdi.present(rect) {
+                // The first visible frame after create, show or resize blits the whole DIB;
+                // the rest blit what changed. The damage tracker names up to its own
+                // MAX_DIRTY_RECTS boxes and collapses to their bounding box beyond that, so
+                // `present_rects` covers every case and pays one GetDC for all of them.
+                let presented = if full_present.get() {
+                    gdi.present(None)
+                } else {
+                    let rects = renderer.damage().dirty_rects();
+                    if rects.is_empty() {
+                        // A frame drawn with no box named (the tracker hashed it as identical):
+                        // the bounding box it reports, as before.
+                        gdi.present(stats.dirty_rect)
+                    } else {
+                        gdi.present_rects(rects)
+                    }
+                };
+                if let Err(error) = presented {
                     eprintln!("rune: software present failed: {error}");
                     return self.missed_frame(Missed::Timeout, false);
                 }

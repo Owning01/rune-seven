@@ -92,8 +92,12 @@ fn skin(k: &Kit, v: ButtonVariant) -> Skin {
         // A kit may reserve `danger.fg` for ink on a solid red (Windows 7 paints it white),
         // which cannot read on the neutral fill: there the variant paints the pair the theme
         // does define. Where the ink does read on the card, the variant stays the kit's own.
+        // Reading is not enough: a white `danger.fg` reads on a dark card and paints the
+        // destructive button exactly like a neutral one. The ink must also carry the danger
+        // hue, i.e. differ from the theme's normal text ink.
         ButtonVariant::Danger => {
-            if contrast(c.danger.fg, c.bg_button_neutral) >= 3.0 {
+            let tinted = contrast(c.danger.fg, c.text_base) >= 1.5;
+            if tinted && contrast(c.danger.fg, c.bg_button_neutral) >= 3.0 {
                 neutral(c.danger.fg)
             } else {
                 Skin {
@@ -668,6 +672,46 @@ mod tests {
             assert!(ratio >= 4.5, "dark={dark}: a danger label on its own fill is {ratio:.2}:1");
             for key in ["primary", "secondary", "ghost", "danger"] {
                 assert_eq!(at(key).unwrap_or_else(|| panic!("no {key}")).role, "button");
+            }
+        }
+    }
+
+    fn danger_vs_neutral_view(state: &(bool, bool), _: &mut Cx<(bool, bool)>) -> El {
+        let (dark, plain) = *state;
+        let k = if plain { Kit::neutral(dark) } else { Kit::win7(dark) };
+        col()
+            .items_start()
+            .gap(8.0)
+            .child(Button::new("Neutral").build(&k).key("neutral"))
+            .child(Button::danger("Delete").build(&k).key("danger"))
+    }
+
+    #[test]
+    fn el_peligro_no_se_pinta_como_un_boton_neutro() {
+        for dark in [false, true] {
+            for plain in [false, true] {
+                let k = if plain { Kit::neutral(dark) } else { Kit::win7(dark) };
+                let mut rt = Runtime::new((dark, plain), danger_vs_neutral_view, (320.0, 240.0), Env::new(dark, 1.0));
+                rt.frame(0.0);
+                let els = rt.elements();
+                let at = |key: &str| els.iter().find(|e| e.key.as_deref() == Some(key)).cloned();
+                let danger = at("danger").unwrap_or_else(|| panic!("no danger"));
+                let ink = |label: &str| els.iter().find(|e| e.text.as_deref() == Some(label)).and_then(|e| e.text_color);
+                let danger_ink = ink("Delete").unwrap_or_else(|| panic!("no danger label"));
+                // Either the shell wears the theme's danger fill, or the ink is a danger tint
+                // instead of the theme's normal text ink. A danger button that has neither is
+                // a neutral button with a scary label.
+                let fill_is_danger = contrast(danger.fill, k.c.danger.bg) < 1.3;
+                let ink_is_tinted = contrast(danger_ink, k.c.text_base) >= 1.5;
+                assert!(
+                    fill_is_danger || ink_is_tinted,
+                    "dark={dark} neutral_kit={plain}: the danger button paints like a neutral one \
+                     (fill {:.2}:1 from the danger fill, ink {:.2}:1 from the text ink)",
+                    contrast(danger.fill, k.c.danger.bg),
+                    contrast(danger_ink, k.c.text_base),
+                );
+                let ratio = contrast(danger_ink, danger.fill);
+                assert!(ratio >= 4.5, "dark={dark} neutral_kit={plain}: a danger label on its own fill is {ratio:.2}:1");
             }
         }
     }

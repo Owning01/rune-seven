@@ -282,8 +282,11 @@ mod tests {
         let rt = runtime(true);
         let els = rt.elements();
         let primary = els.iter().find(|e| e.key.as_deref() == Some("save-action1")).unwrap_or_else(|| panic!("no primary"));
+        // `danger.fg` is white in both appearances: it reads on the dark card, but it is
+        // the theme's normal text ink, so a neutral fill would paint the destructive action
+        // like any other button. The dialog keeps the red pair in both appearances.
         assert!(contrast(dark.c.danger.fg, dark.c.bg_button_neutral) >= 3.0, "dark ink reads on the card");
-        assert_eq!(primary.fill, dark.c.bg_button_neutral, "so the destructive button is the kit's own");
+        assert_eq!(primary.fill, dark.c.danger.bg, "and the destructive button still wears the danger fill");
     }
 
     fn key(rt: &mut Runtime<App>, k: rune::Key) {

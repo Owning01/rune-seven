@@ -1,0 +1,42 @@
+[workspace]
+
+[package]
+name = "preview-crud"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[dependencies]
+rune = { path = "../../crates/rune", default-features = false, features = ["win7-lean", "embedded-fonts"] }
+rune-kit = { path = "../../crates/rune-kit" }
+
+[build-dependencies]
+rune-win7-build = { path = "../../crates/rune-win7-build" }
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+unused_must_use = "deny"
+unsafe_code = "allow"
+
+[lints.clippy]
+unwrap_used = "warn"
+expect_used = "warn"
+
+[profile.dev]
+debug = 0
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = "symbols"
+panic = "abort"
+
+[profile.win7-fast]
+inherits = "release"
+opt-level = 3
+lto = "thin"
+codegen-units = 16
+strip = false
+panic = "unwind"

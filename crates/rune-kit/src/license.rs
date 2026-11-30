@@ -68,7 +68,7 @@ fn compress(state: &mut [u32; 8], chunk: &[u8]) {
     state[7] = state[7].wrapping_add(h);
 }
 
-fn sha256(bytes: &[u8]) -> [u8; 32] {
+pub(crate) fn sha256(bytes: &[u8]) -> [u8; 32] {
     let bit_len = (bytes.len() as u64).wrapping_mul(8);
     let mut msg = Vec::with_capacity(bytes.len() + 72);
     msg.extend_from_slice(bytes);
@@ -122,7 +122,7 @@ fn hmac(secret: &[u8], data: &[u8]) -> [u8; 32] {
 }
 
 /// Compara dos secuencias sin salir antes: recorre la longitud mayor y acumula XOR.
-fn eq_const_time(a: &[u8], b: &[u8]) -> bool {
+pub(crate) fn eq_const_time(a: &[u8], b: &[u8]) -> bool {
     let mut diff = 0u8;
     for i in 0..a.len().max(b.len()) {
         diff |= *a.get(i).unwrap_or(&0) ^ *b.get(i).unwrap_or(&0);

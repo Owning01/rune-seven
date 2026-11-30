@@ -2,7 +2,7 @@
 //!
 //! Guardar el PIN en claro es el error que evita este modulo. El campo
 //! User::pin_hash guarda "sal_hex$digest_hex": una sal distinta por usuario y un
-//! hash FNV-1a de 64 bits estirado 4096 vueltas sobre "dominio | sal | PIN".
+//! SHA-256 estirado 20 000 vueltas sobre "dominio | sal | PIN".
 //!
 //! Por que alcanza: el caso es un PIN de 4 digitos en una PC de local. El hash evita que
 //! alguien lea el PIN mirando el archivo de usuarios, y el bloqueo de 30 s evita probar PINes
@@ -20,7 +20,7 @@ use std::time::Instant;
 
 const LOCK_ATTEMPTS: u32 = 5;
 const LOCK_SECONDS: u64 = 30;
-const STRETCH_ROUNDS: u32 = 4096;
+const STRETCH_ROUNDS: u32 = 20_000;
 const DOMAIN: &[u8] = b"rune-auth-pin-v1";
 
 /// Permisos de un usuario. Un Viewer solo mira; un Cashier no cierra caja.
@@ -313,29 +313,30 @@ fn check_pin(pin: &str) -> Result<(), AuthError> {
     Ok(())
 }
 
-fn fnv64(bytes: &[u8]) -> u64 {
-    let mut hash = 0xcbf29ce484222325_u64;
-    for byte in bytes {
-        hash ^= u64::from(*byte);
-        hash = hash.wrapping_mul(0x100000001b3_u64);
-    }
-    hash
-}
-
+/// Deriva el digest del PIN: SHA-256 estirado sobre `dominio | sal | PIN`.
+///
+/// Por que SHA-256 y no un hash rapido: el archivo guarda la sal junto al digest, asi
+/// que quien lo lea puede probar los 10 000 PIN de cuatro digitos. Con 20 000 vueltas
+/// cada prueba cuesta 20 000 SHA-256, y la fuerza bruta deja de ser instantanea.
+/// El estiramiento no convierte un PIN en un secreto fuerte: la defensa real contra el
+/// teclado es el bloqueo a los 5 intentos; esto protege el archivo en reposo.
 fn hash_pin(pin: &str, salt: &[u8; 8]) -> String {
-    let mut input = Vec::with_capacity(DOMAIN.len() + 11 + pin.len());
-    input.extend_from_slice(DOMAIN);
-    input.push(b'|');
-    input.extend_from_slice(salt);
-    input.push(b'|');
-    input.extend_from_slice(pin.as_bytes());
-    let mut digest = fnv64(&input);
+    let mut seed = Vec::with_capacity(DOMAIN.len() + 9 + pin.len());
+    seed.extend_from_slice(DOMAIN);
+    seed.push(b'|');
+    seed.extend_from_slice(salt);
+    seed.push(b'|');
+    seed.extend_from_slice(pin.as_bytes());
+    let mut digest = crate::license::sha256(&seed);
     for _ in 0..STRETCH_ROUNDS {
-        digest = fnv64(&digest.to_le_bytes());
+        let mut round = [0u8; 40];
+        round[..32].copy_from_slice(&digest);
+        round[32..].copy_from_slice(salt);
+        digest = crate::license::sha256(&round);
     }
     let mut out = hex(salt);
     out.push('$');
-    out.push_str(&hex(&digest.to_le_bytes()));
+    out.push_str(&hex(&digest));
     out
 }
 
@@ -348,7 +349,8 @@ fn verify_pin(pin: &str, stored: &str) -> bool {
         Ok(s) => s,
         Err(_) => return false,
     };
-    hash_pin(pin, &salt) == stored
+    // La comparacion recorre siempre los mismos bytes: el tiempo no delata el prefijo.
+    crate::license::eq_const_time(hash_pin(pin, &salt).as_bytes(), stored.as_bytes())
 }
 
 fn split_hash(stored: &str) -> (&str, &str) {
@@ -366,11 +368,19 @@ fn new_salt(name: &str) -> [u8; 8] {
     let seed = system_seconds()
         .wrapping_mul(0x9e3779b97f4a7c15)
         ^ (std::process::id() as u64).wrapping_mul(0xbf58476d1ce4e5b9)
-        ^ fnv64(name.as_bytes())
+        ^ name_mix(name)
         ^ SALT_COUNTER
             .fetch_add(1, Ordering::Relaxed)
             .wrapping_mul(0x94d049bb133111eb);
     seed.to_le_bytes()
+}
+
+/// 64 bits del nombre, para que dos usuarios con el mismo reloj y PID no compartan sal.
+fn name_mix(name: &str) -> u64 {
+    let digest = crate::license::sha256(name.as_bytes());
+    u64::from_le_bytes([
+        digest[0], digest[1], digest[2], digest[3], digest[4], digest[5], digest[6], digest[7],
+    ])
 }
 
 fn hex(bytes: &[u8]) -> String {

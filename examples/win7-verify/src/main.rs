@@ -325,27 +325,6 @@ fn bar_button(
     )
 }
 
-fn filled_button(
-    key: &'static str,
-    label: &'static str,
-    a11y: &'static str,
-    fill: Color,
-    ink: Color,
-    press: fn(&mut State),
-    k: &Kit,
-) -> El {
-    let button = el().key(key).role("button").label(a11y).focusable(true)
-        .h(36.0).px(16.0).radius(k.radius.md).center()
-        .fill(fill)
-        .focus_ring(2.0, 2.5, k.c.border_focus)
-        .on_press(press)
-        .child(text(label).font(k.ty.ui_medium).color(ink));
-    k.elevate(
-        k.interactive_with(button, k.c.contrast_hover, k.c.contrast_pressed),
-        &k.elevation.button_contrast,
-    )
-}
-
 fn action_button(
     key: &'static str,
     label: &'static str,
@@ -682,8 +661,18 @@ fn gallery_view(state: &State, k: &Kit) -> El {
             state,
             k,
             row().key("gal-buttons").gap(10.0).center_y()
-                .child(filled_button("gal-btn-primary", "Guardar", "Guardar los cambios",
-                    k.c.bg_accent, k.c.text_inverse, gallery_save, k))
+                .child(
+                    Button::accent("Guardar")
+                        .control_size(ControlSize::ExtraLarge)
+                        .on_press(gallery_save)
+                        .build(k)
+                        // Las métricas que la galería dibujaba a mano (36 de alto, 16 de
+                        // padding, radio md): el componente ExtraLarge trae 18 y radio xl, y
+                        // esta fila no debe moverse.
+                        .px(16.0)
+                        .radius(k.radius.md)
+                        .key("gal-btn-primary"),
+                )
                 .child(
                     Button::new("Exportar")
                         .variant(ButtonVariant::Neutral)
@@ -700,8 +689,15 @@ fn gallery_view(state: &State, k: &Kit) -> El {
                         .build(k)
                         .key("gal-btn-ghost"),
                 )
-                .child(filled_button("gal-btn-danger", "Eliminar", "Eliminar el registro",
-                    k.c.danger.bg, k.c.danger.fg, gallery_delete, k)),
+                .child(
+                    Button::danger("Eliminar")
+                        .control_size(ControlSize::ExtraLarge)
+                        .on_press(gallery_delete)
+                        .build(k)
+                        .px(16.0)
+                        .radius(k.radius.md)
+                        .key("gal-btn-danger"),
+                ),
         ))
         .child(gallery_card(
             "gal-card-fields",

@@ -24,6 +24,7 @@ pub enum ButtonSize {
 pub enum ButtonVariant {
     #[default]
     Neutral,
+    Accent,
     Danger,
     Warning,
     Outline,
@@ -75,6 +76,19 @@ fn skin(k: &Kit, v: ButtonVariant) -> Skin {
     };
     match v {
         ButtonVariant::Neutral => neutral(c.text_base),
+        // The screen's main action: the kit's accent fill under its contrast ink, with the
+        // same sheen, elevation and overlays a Submit button takes.
+        ButtonVariant::Accent => Skin {
+            fill: c.bg_accent,
+            sheen: Some([k.light_on(0.2, c.bg_accent), k.light(0.0)]),
+            shadows: e.button_contrast.clone(),
+            border: None,
+            hover: k.on(c.contrast_hover, c.bg_accent),
+            pressed: k.on(c.contrast_pressed, c.bg_accent),
+            ink: c.text_contrast,
+            icon: c.text_contrast,
+            disabled_opacity: 0.4,
+        },
         // A kit may reserve `danger.fg` for ink on a solid red (Windows 7 paints it white),
         // which cannot read on the neutral fill: there the variant paints the pair the theme
         // does define. Where the ink does read on the card, the variant stays the kit's own.
@@ -257,9 +271,19 @@ impl Button {
             acts: Acts::default(),
         }
     }
-    /// The main action of a screen (OK, Save, Send): the kit's filled Submit variant, which
-    /// carries the theme's contrast ink on a solid fill in both appearances.
+    /// The main action of a screen (OK, Save, Send): the kit's accent fill, `bg_accent`,
+    /// under its contrast ink, `text_contrast`, in both appearances.
     pub fn primary(label: impl Into<String>) -> Button {
+        Button::new(label).variant(ButtonVariant::Accent)
+    }
+    /// A button on the kit's accent fill: the same look `primary` paints, for call sites that
+    /// name the role instead of the rank.
+    pub fn accent(label: impl Into<String>) -> Button {
+        Button::new(label).variant(ButtonVariant::Accent)
+    }
+    /// A button on the kit's contrast surface (black in a light appearance, white in a dark
+    /// one): the old `primary` look, kept for a screen that wants the contrast note.
+    pub fn contrast(label: impl Into<String>) -> Button {
         Button::new(label).variant(ButtonVariant::Submit)
     }
     /// A plain action beside a primary one (Cancel, Back): the raised neutral fill.
@@ -364,6 +388,18 @@ impl Button {
             }
         };
         let mut s = skin(k, self.variant);
+        // A disabled accent gives up the accent fill: the flat well and faint ink every other
+        // control uses when it cannot be pressed, instead of a dimmed block that still reads
+        // as the loudest thing on the screen.
+        if self.variant == ButtonVariant::Accent && self.state == State::Disabled {
+            s.fill = k.c.surface_disabled;
+            s.sheen = None;
+            s.shadows = Vec::new();
+            s.border = Some((1.0, k.c.border_disabled));
+            s.ink = k.c.text_faint;
+            s.icon = k.c.icon_faint;
+            s.disabled_opacity = 1.0;
+        }
         let ghostly =
             matches!(self.variant, ButtonVariant::Ghost | ButtonVariant::GhostMuted | ButtonVariant::GhostFaint);
         if self.expanded == Some(true) && ghostly && self.state != State::Disabled {
@@ -581,11 +617,14 @@ mod tests {
     use rune::{Cx, El, Env, Runtime, col};
 
     use super::*;
+    use crate::Win7Accent;
 
     #[test]
     fn shorthand_constructors_keep_the_variant_and_the_label() {
         assert_eq!(Button::new("Save").variant, ButtonVariant::Neutral, "new is unchanged");
-        assert_eq!(Button::primary("Save").variant, ButtonVariant::Submit);
+        assert_eq!(Button::primary("Save").variant, ButtonVariant::Accent);
+        assert_eq!(Button::accent("Save").variant, ButtonVariant::Accent);
+        assert_eq!(Button::contrast("Save").variant, ButtonVariant::Submit);
         assert_eq!(Button::secondary("Cancel").variant, ButtonVariant::Neutral);
         assert_eq!(Button::ghost("Preview").variant, ButtonVariant::Ghost);
         assert_eq!(Button::danger("Delete").variant, ButtonVariant::Danger);
@@ -613,7 +652,7 @@ mod tests {
             let els = rt.elements();
             let at = |key: &str| els.iter().find(|e| e.key.as_deref() == Some(key)).cloned();
             let primary = at("primary").unwrap_or_else(|| panic!("no primary"));
-            assert_eq!(primary.fill, k.c.bg_icon_button_contrast);
+            assert_eq!(primary.fill, k.c.bg_accent, "a primary button is the accent");
             let secondary = at("secondary").unwrap_or_else(|| panic!("no secondary"));
             assert_eq!(secondary.fill, k.c.bg_button_neutral);
             let ghost = at("ghost").unwrap_or_else(|| panic!("no ghost"));
@@ -621,7 +660,7 @@ mod tests {
             // The label carries the variant's ink; the shell carries the fill. A danger label
             // must read on whatever fill the kit could give it in this appearance.
             let ink = |label: &str| els.iter().find(|e| e.text.as_deref() == Some(label)).and_then(|e| e.text_color);
-            assert_eq!(ink("Save"), Some(k.c.submit_fg), "a primary label carries the submit ink");
+            assert_eq!(ink("Save"), Some(k.c.text_contrast), "a primary label carries the contrast ink");
             let danger = at("danger").unwrap_or_else(|| panic!("no danger"));
             let danger_ink = ink("Delete").unwrap_or_else(|| panic!("no danger label"));
             assert_eq!(danger_ink, k.c.danger.fg, "a danger label carries the danger ink");
@@ -631,5 +670,125 @@ mod tests {
                 assert_eq!(at(key).unwrap_or_else(|| panic!("no {key}")).role, "button");
             }
         }
+    }
+
+    /// The 8-bit sRGB levels of two colours, one delta per channel.
+    fn srgb_levels(a: Color, b: Color) -> [i32; 3] {
+        let enc = |c: Color| [c.r, c.g, c.b].map(|v| (rune::color::srgb_encode(v) * 255.0).round() as i32);
+        let (a, b) = (enc(a), enc(b));
+        [0, 1, 2].map(|i| (a[i] - b[i]).abs())
+    }
+
+    fn accent_states_view(state: &(bool, Win7Accent), _: &mut Cx<(bool, Win7Accent)>) -> El {
+        let (dark, accent) = *state;
+        let k = Kit::win7_with_accent(dark, accent);
+        col()
+            .items_start()
+            .gap(8.0)
+            .child(Button::accent("Save").state(State::Rest).build(&k).key("rest"))
+            .child(Button::accent("Save").state(State::Hover).build(&k).key("hover"))
+            .child(Button::accent("Save").state(State::Pressed).build(&k).key("pressed"))
+            .child(Button::accent("Save").state(State::Disabled).build(&k).key("disabled"))
+    }
+
+    #[test]
+    fn el_boton_de_acento_separa_sus_cuatro_estados() {
+        for dark in [false, true] {
+            for accent in Win7Accent::ALL {
+                let k = Kit::win7_with_accent(dark, accent);
+                let mut rt = Runtime::new((dark, accent), accent_states_view, (320.0, 240.0), Env::new(dark, 1.0));
+                rt.frame(0.0);
+                let els = rt.elements();
+                let at = |key: &str| {
+                    els.iter()
+                        .find(|e| e.key.as_deref() == Some(key))
+                        .unwrap_or_else(|| panic!("dark={dark} {accent:?}: no {key}"))
+                };
+                let (rest, hover, pressed, disabled) =
+                    (at("rest").fill, at("hover").fill, at("pressed").fill, at("disabled").fill);
+                assert_eq!(rest, k.c.bg_accent, "dark={dark} {accent:?}: rest is the accent");
+                assert_eq!(
+                    disabled, k.c.surface_disabled,
+                    "dark={dark} {accent:?}: disabled leaves the accent for the flat well"
+                );
+                let label = els
+                    .iter()
+                    .find(|e| e.key.as_deref() == Some("label") && e.path.starts_with(&at("disabled").path))
+                    .unwrap_or_else(|| panic!("dark={dark} {accent:?}: no disabled label"));
+                assert_eq!(
+                    label.text_color,
+                    Some(k.c.text_faint),
+                    "dark={dark} {accent:?}: a disabled accent label takes the faint ink"
+                );
+                let states = [("rest", rest), ("hover", hover), ("pressed", pressed), ("disabled", disabled)];
+                for (i, (a_name, a)) in states.iter().enumerate() {
+                    for (b_name, b) in states.iter().skip(i + 1) {
+                        let delta = srgb_levels(*a, *b);
+                        let widest = delta.iter().copied().max().unwrap_or(0);
+                        assert!(
+                            widest >= 3,
+                            "dark={dark} {accent:?}: {a_name} and {b_name} differ by at most {widest} sRGB levels {delta:?}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn la_tinta_del_boton_de_acento_pasa_aa_en_los_siete_acentos() {
+        for dark in [false, true] {
+            for accent in Win7Accent::ALL {
+                let k = Kit::win7_with_accent(dark, accent);
+                let ratio = contrast(k.c.text_contrast, k.c.bg_accent);
+                assert!(
+                    ratio >= 4.5,
+                    "dark={dark} {accent:?}: text_contrast on bg_accent is {ratio:.2}:1"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn primary_es_el_acento_y_contrast_es_el_negro() {
+        assert_eq!(Button::primary("Save").variant, ButtonVariant::Accent);
+        assert_eq!(Button::accent("Save").variant, ButtonVariant::Accent);
+        assert_eq!(Button::contrast("Save").variant, ButtonVariant::Submit);
+        assert_ne!(Button::primary("Save").variant, ButtonVariant::Submit);
+    }
+
+    fn inert_view(_: &u32, _: &mut Cx<u32>) -> El {
+        let k = Kit::win7(false);
+        col()
+            .items_start()
+            .gap(8.0)
+            .child(Button::accent("Live").on_press(|n: &mut u32| *n += 1).build(&k).key("live"))
+            .child(Button::accent("Inert").disabled(true).on_press(|n: &mut u32| *n += 1).build(&k).key("inert"))
+    }
+
+    fn tap(rt: &mut Runtime<u32>, key: &str) {
+        let (x, y) = rt.find(key).unwrap_or_else(|| panic!("no {key}"));
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        for _ in 0..8 {
+            rt.frame(1.0 / 60.0);
+        }
+    }
+
+    #[test]
+    fn el_boton_de_acento_deshabilitado_no_dispara_ni_entra_al_tab() {
+        let mut rt = Runtime::new(0u32, inert_view, (320.0, 200.0), Env::new(false, 1.0));
+        rt.frame(0.0);
+        let inert = rt
+            .elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some("inert"))
+            .unwrap_or_else(|| panic!("no inert button"));
+        assert_eq!(inert.role, "button");
+        assert!(!inert.focusable, "a disabled accent leaves the Tab order");
+        tap(&mut rt, "live");
+        assert_eq!(rt.state, 1, "the live button runs its handler");
+        tap(&mut rt, "inert");
+        assert_eq!(rt.state, 1, "a disabled accent runs nothing");
     }
 }

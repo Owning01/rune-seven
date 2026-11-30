@@ -49,8 +49,20 @@ La regla es simple: **`win7-fast` para trabajar, `release` para entregar**. `dev
 .\scripts\new-win7-app.ps1 -Name salon -Preset restaurant -Accent amber
 ```
 
-- `-Lean` deja `default = []` en `Cargo.toml`: usa Segoe UI/Tahoma del sistema y el exe pesa más de 1 MB menos.
+- `-Lean` deja `default = []` en `Cargo.toml`: usa Segoe UI/Tahoma del sistema y el exe pesa 1,09 MB menos.
 - `-Accent cobalt|emerald|amber|crimson|slate|violet|teal` cambia el acento del kit (enum `Win7Accent`) y el RGB del icono incrustado.
+
+## Tamaño y consumo
+
+Medido en `CajaRapida-Win7` (Windows 7 SP1 x64, 96 DPI, backend CPU + GDI) con una app `hello` de 720×520:
+
+| Variante | Cómo | Exe | Arranque | RSS | Cuándo |
+| :--- | :--- | ---: | ---: | ---: | :--- |
+| Normal | `--release` | 12,55 MB | 44 ms | 12,6 MB | entrega; fuentes embebidas |
+| `-Lean` | `--release` | 11,47 MB | 44 ms | 12,6 MB | el equipo ya tiene Segoe UI (Win7 la trae) |
+| Mínimo | `--profile win7-size` | **8,07 MB** | 73 ms | 12,1 MB | pendrive o descarga lenta |
+
+`win7-size` (`opt-level="z"` + LTO fat) recorta 36 % del tamaño y cuesta 29 ms de arranque. `-Lean` recorta 8,6 % sin costo. CPU en reposo: 0,00 % en las tres. Una app de dominio (`crm`, `restaurant`, 1500–1700 líneas) mide 4–5 MB más de RSS que la galería y sigue en cero.
 
 ## Qué resuelve
 
@@ -92,6 +104,8 @@ App::new(AppSpec {
 
 `WindowTitlebar` da arrastre, doble clic para maximizar y botones de minimizar / maximizar / cerrar. Los controles de `.trailing(...)` conservan sus pulsaciones dentro de la región de arrastre. `Kit::win7(dark)` calibró el acento cobalto, los bordes y la escala 13 pt para 96 DPI sobre `rune-soft`; `kit()` en la plantilla resuelve la luminosidad del acento con la misma regla (5.2:1 claro, 4.6:1 oscuro), así que `-Accent` nunca rompe el contraste.
 
+`Button::primary` es el acento del kit (`bg_accent` bajo `text_contrast`): la acción principal de la pantalla. `Button::contrast` da el relleno de contraste negro; `Button::danger` pinta peligro con el par que el tema define, rojo sólido cuando su tinta no trae matiz propio (Windows 7 usa blanco, que sobre el tema oscuro pintaría el botón como un neutro). Los siete acentos pasan AA sobre su tinta en las dos apariencias, mínimo 5.30:1.
+
 Cada elemento accesible lleva `.key("...")`: los tests lo usan con `Runtime::presented` y `--crop`/`--tree` desde la línea de comandos.
 
 ## Iconos y metadata del exe
@@ -110,7 +124,7 @@ Icono propio: dejá `assets/app.ico` en la app (el `build.rs` lo detecta solo) o
 | `crates/rune-win7-build` | `build.rs`: YY-Thunks, subsistema `6.01`, manifiesto ComCtl32 v6, icono y `VS_VERSION_INFO`. |
 | `crates/win7-audit` | CLI que audita PE32/PE32+: imports, subsistema, manifiesto, icono y versión. |
 | `scripts/` | `new-win7-app.ps1` (`-Preset`, `-Lean`, `-Accent`), `dev-win7.ps1` (`-Snap`, `-Tree`, `-Audit`, `-Watch`, `-Vm`), `ship-win7.ps1` (`-Zip`, `-Lean`), `win7_mcp.py`. |
-| `templates/win7-app/presets/` | Fuentes `main.rs` de `dashboard`, `crud` y `settings`. |
+| `templates/win7-app/presets/` | Fuentes `main.rs` de `dashboard`, `crud`, `crm`, `restaurant` y `settings`. |
 | `templates/win7-app` | Plantilla lista para copiar (preset `starter`). |
 
 ## Compilación y auditoría manuales

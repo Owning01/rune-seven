@@ -1,0 +1,16 @@
+[package]
+name = "preview-palette"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+rune = { path = "../../crates/rune", default-features = false, features = ["win7-lean", "embedded-fonts"] }
+rune-kit = { path = "../../crates/rune-kit" }
+
+[build-dependencies]
+rune-win7-build = { path = "../../crates/rune-win7-build" }
+
+[lints]
+workspace = true

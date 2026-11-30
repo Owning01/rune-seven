@@ -69,7 +69,7 @@ fn view(s: &State, _: &mut Cx<State>) -> El {
 
     let add = Button::new("Agregar")
         .control_size(ControlSize::Small)
-        .variant(ButtonVariant::Submit)
+        .variant(ButtonVariant::Accent)
         .on_press(|st: &mut State| {
             st.next_id += 1;
             st.items.push(Item { name: format!("Tarea nueva {}", st.next_id), done: false });

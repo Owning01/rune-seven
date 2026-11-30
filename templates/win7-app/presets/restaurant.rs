@@ -1183,7 +1183,7 @@ fn carta_acciones(s: &State, k: &Kit) -> El {
         .child(Divider::horizontal().build(k))
         .child(
             Button::new("Cobrar")
-                .variant(ButtonVariant::Submit)
+                .variant(ButtonVariant::Accent)
                 .control_size(ControlSize::Large)
                 .shortcut("F2")
                 .help(if total > 0 { format!("Cobrar {} y liberar la mesa", fmt_precio(total)) } else { "La mesa no tiene un pedido para cobrar".to_owned() })

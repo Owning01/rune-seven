@@ -1,1 +1,636 @@
-//! auth: pendiente de implementacion.
+//! Usuarios, PIN y roles para una app de mostrador.
+//!
+//! Guardar el PIN en claro es el error que evita este modulo. El campo
+//! User::pin_hash guarda "sal_hex$digest_hex": una sal distinta por usuario y un
+//! hash FNV-1a de 64 bits estirado 4096 vueltas sobre "dominio | sal | PIN".
+//!
+//! Por que alcanza: el caso es un PIN de 4 digitos en una PC de local. El hash evita que
+//! alguien lea el PIN mirando el archivo de usuarios, y el bloqueo de 30 s evita probar PINes
+//! a teclon. No es criptografia: con acceso al archivo, un atacante puede probar los 10000
+//! PINes en segundos. Un banco necesitaria Argon2id, tasa de intentos en servidor y secreto
+//! fuera del archivo. Aqui no hay servidor, y eso se dice sin vueltas.
+//!
+//! El PIN por defecto 0000 es debil a proposito: seed_default lo crea sin validar y
+//! set_pin lo rechaza como nuevo PIN. El primer arranque debe cambiarlo.
+
+use std::collections::HashMap;
+use std::sync::OnceLock;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Instant;
+
+const LOCK_ATTEMPTS: u32 = 5;
+const LOCK_SECONDS: u64 = 30;
+const STRETCH_ROUNDS: u32 = 4096;
+const DOMAIN: &[u8] = b"rune-auth-pin-v1";
+
+/// Permisos de un usuario. Un Viewer solo mira; un Cashier no cierra caja.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Role {
+    Admin,
+    Manager,
+    Cashier,
+    Viewer,
+}
+
+impl Role {
+    /// Puede crear y modificar datos.
+    pub fn can_edit(&self) -> bool {
+        matches!(self, Role::Admin | Role::Manager)
+    }
+
+    /// Puede borrar datos. Solo Admin.
+    pub fn can_delete(&self) -> bool {
+        matches!(self, Role::Admin)
+    }
+
+    /// Puede ver precios. Viewer no.
+    pub fn can_see_prices(&self) -> bool {
+        matches!(self, Role::Admin | Role::Manager | Role::Cashier)
+    }
+
+    /// Puede cerrar la caja del dia.
+    pub fn can_close_cash(&self) -> bool {
+        matches!(self, Role::Admin | Role::Manager)
+    }
+
+    /// Etiqueta para la interfaz en espanol.
+    pub fn label_es(&self) -> &'static str {
+        match self {
+            Role::Admin => "Administrador",
+            Role::Manager => "Encargado",
+            Role::Cashier => "Cajero",
+            Role::Viewer => "Observador",
+        }
+    }
+}
+
+/// Un usuario persistible. pin_hash contiene sal y digest, nunca el PIN.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct User {
+    pub name: String,
+    pub pin_hash: String,
+    pub role: Role,
+    pub active: bool,
+}
+
+/// Resultado de una operacion de autenticacion.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AuthError {
+    UnknownUser,
+    WrongPin,
+    Disabled,
+    Locked { seconds_left: u32 },
+    WeakPin,
+    /// El nombre ya existe; add no pisa un usuario por accidente.
+    DuplicateUser,
+    /// Nombre vacio o con separadores de linea.
+    InvalidName,
+}
+
+/// Estado de intentos de un usuario. No se persiste: se reinicia al arrancar.
+#[derive(Clone, Copy, Debug, Default)]
+struct Attempt {
+    failed: u32,
+    locked_until: u64,
+}
+
+/// Usuarios, sesion actual y bloqueos por PIN.
+pub struct Auth {
+    users: Vec<User>,
+    attempts: HashMap<String, Attempt>,
+    current: Option<String>,
+    clock: Box<dyn Fn() -> u64>,
+}
+
+impl Default for Auth {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Auth {
+    /// Reloj del sistema, en segundos desde el epoch Unix.
+    pub fn new() -> Auth {
+        Auth::with_clock(system_seconds)
+    }
+
+    /// Reloj inyectado. Los tests avanzan el tiempo sin dormir.
+    pub fn with_clock(clock: impl Fn() -> u64 + 'static) -> Auth {
+        Auth {
+            users: Vec::new(),
+            attempts: HashMap::new(),
+            current: None,
+            clock: Box::new(clock),
+        }
+    }
+
+    /// Crea el usuario admin con PIN 0000 si no existe.
+    /// El PIN es debil a proposito; cambialo con set_pin en el primer arranque.
+    pub fn seed_default(&mut self) {
+        if self.users.iter().any(|u| u.name == "admin") {
+            return;
+        }
+        self.users.push(User {
+            name: "admin".to_owned(),
+            pin_hash: hash_pin("0000", &new_salt("admin")),
+            role: Role::Admin,
+            active: true,
+        });
+    }
+
+    /// Agrega un usuario. Rechaza PIN debil, nombre invalido y nombre repetido.
+    pub fn add(&mut self, name: &str, pin: &str, role: Role) -> Result<(), AuthError> {
+        check_name(name)?;
+        check_pin(pin)?;
+        if self.users.iter().any(|u| u.name == name) {
+            return Err(AuthError::DuplicateUser);
+        }
+        self.users.push(User {
+            name: name.to_owned(),
+            pin_hash: hash_pin(pin, &new_salt(name)),
+            role,
+            active: true,
+        });
+        Ok(())
+    }
+
+    /// Verifica PIN, aplica el bloqueo y abre la sesion. Devuelve el rol.
+    pub fn login(&mut self, name: &str, pin: &str) -> Result<Role, AuthError> {
+        let now = (self.clock)();
+        let Some(user) = self.users.iter().find(|u| u.name == name) else {
+            return Err(AuthError::UnknownUser);
+        };
+        if !user.active {
+            return Err(AuthError::Disabled);
+        }
+        if let Some(left) = self.remaining(name, now) {
+            return Err(AuthError::Locked { seconds_left: left });
+        }
+        let stored = user.pin_hash.clone();
+        if verify_pin(pin, &stored) {
+            self.attempts.remove(name);
+            self.current = Some(name.to_owned());
+            return Ok(user.role);
+        }
+        let attempt = self.attempts.entry(name.to_owned()).or_default();
+        if attempt.locked_until != 0 && attempt.locked_until <= now {
+            attempt.failed = 0;
+            attempt.locked_until = 0;
+        }
+        attempt.failed += 1;
+        if attempt.failed >= LOCK_ATTEMPTS {
+            attempt.locked_until = now + LOCK_SECONDS;
+            attempt.failed = 0;
+        }
+        Err(AuthError::WrongPin)
+    }
+
+    /// Usuario con sesion abierta, o None si no hay.
+    pub fn current(&self) -> Option<&User> {
+        let name = self.current.as_ref()?;
+        self.users.iter().find(|u| u.name == *name)
+    }
+
+    /// Cierra la sesion. No borra usuarios ni bloqueos.
+    pub fn logout(&mut self) {
+        self.current = None;
+    }
+
+    /// Cambia el PIN con el anterior como prueba. Sal nueva, digest nuevo.
+    pub fn set_pin(&mut self, name: &str, old: &str, new: &str) -> Result<(), AuthError> {
+        check_pin(new)?;
+        let now = (self.clock)();
+        if let Some(left) = self.remaining(name, now) {
+            return Err(AuthError::Locked { seconds_left: left });
+        }
+        let Some(user) = self.users.iter_mut().find(|u| u.name == name) else {
+            return Err(AuthError::UnknownUser);
+        };
+        if !user.active {
+            return Err(AuthError::Disabled);
+        }
+        if !verify_pin(old, &user.pin_hash) {
+            return Err(AuthError::WrongPin);
+        }
+        user.pin_hash = hash_pin(new, &new_salt(name));
+        Ok(())
+    }
+
+    /// Segundos que falta para desbloquear el PIN de name.
+    /// None si el usuario no existe o no esta bloqueado.
+    pub fn lockout_remaining(&self, name: &str) -> Option<u32> {
+        self.remaining(name, (self.clock)())
+    }
+
+    /// Uno por usuario: nombre,sal,hash,rol,activo. Sin dependencias.
+    /// nombre escapa la barra invertida, la coma y los saltos de linea; activo es 1 o 0.
+    pub fn to_lines(&self) -> String {
+        let mut out = String::new();
+        for user in &self.users {
+            let (salt, digest) = split_hash(&user.pin_hash);
+            let line = format!(
+                "{},{},{},{},{}",
+                escape(&user.name),
+                salt,
+                digest,
+                role_token(user.role),
+                u8::from(user.active)
+            );
+            out.push_str(&line);
+            out.push('\n');
+        }
+        out
+    }
+
+    /// Lee el formato de to_lines. Las lineas mal formadas se ignoran.
+    /// Intentos y sesion no se restauran: arrancar siempre es sesion cerrada.
+    pub fn from_lines(lines: &str) -> Auth {
+        let mut auth = Auth::with_clock(system_seconds);
+        for line in lines.lines() {
+            let Some(parts) = split_fields(line) else {
+                continue;
+            };
+            if parts.len() != 5 {
+                continue;
+            }
+            let Some(name) = unescape(&parts[0]) else {
+                continue;
+            };
+            let Some(role) = role_from_token(&parts[3]) else {
+                continue;
+            };
+            let active = parts[4] == "1";
+            if parts[1].is_empty() || parts[2].is_empty() {
+                continue;
+            }
+            let mut pin_hash = parts[1].clone();
+            pin_hash.push('$');
+            pin_hash.push_str(&parts[2]);
+            auth.users.push(User { name, pin_hash, role, active });
+        }
+        auth
+    }
+
+    fn remaining(&self, name: &str, now: u64) -> Option<u32> {
+        let attempt = self.attempts.get(name)?;
+        let left = attempt.locked_until.saturating_sub(now);
+        if left == 0 {
+            None
+        } else {
+            Some(u32::try_from(left).unwrap_or(u32::MAX))
+        }
+    }
+}
+
+/// Segundos monotonicos desde que arranco el proceso. No depende del reloj de pared:
+/// un cambio de hora del sistema no altera un bloqueo. Los tests inyectan su reloj.
+fn system_seconds() -> u64 {
+    static ORIGIN: OnceLock<Instant> = OnceLock::new();
+    ORIGIN.get_or_init(Instant::now).elapsed().as_secs()
+}
+
+fn check_name(name: &str) -> Result<(), AuthError> {
+    if name.trim().is_empty()
+        || name
+            .chars()
+            .any(|c| c.is_control() || c == ',' || c == '\\')
+    {
+        Err(AuthError::InvalidName)
+    } else {
+        Ok(())
+    }
+}
+
+/// Al menos 4 digitos ASCII y no todos iguales.
+fn check_pin(pin: &str) -> Result<(), AuthError> {
+    let digits = pin.as_bytes();
+    if digits.len() < 4
+        || !digits.iter().all(|b| b.is_ascii_digit())
+        || digits.iter().all(|b| *b == digits[0])
+    {
+        return Err(AuthError::WeakPin);
+    }
+    Ok(())
+}
+
+fn fnv64(bytes: &[u8]) -> u64 {
+    let mut hash = 0xcbf29ce484222325_u64;
+    for byte in bytes {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(0x100000001b3_u64);
+    }
+    hash
+}
+
+fn hash_pin(pin: &str, salt: &[u8; 8]) -> String {
+    let mut input = Vec::with_capacity(DOMAIN.len() + 11 + pin.len());
+    input.extend_from_slice(DOMAIN);
+    input.push(b'|');
+    input.extend_from_slice(salt);
+    input.push(b'|');
+    input.extend_from_slice(pin.as_bytes());
+    let mut digest = fnv64(&input);
+    for _ in 0..STRETCH_ROUNDS {
+        digest = fnv64(&digest.to_le_bytes());
+    }
+    let mut out = hex(salt);
+    out.push('$');
+    out.push_str(&hex(&digest.to_le_bytes()));
+    out
+}
+
+fn verify_pin(pin: &str, stored: &str) -> bool {
+    let (salt_hex, _) = split_hash(stored);
+    let Some(salt) = decode_hex(salt_hex) else {
+        return false;
+    };
+    let salt: [u8; 8] = match salt.try_into() {
+        Ok(s) => s,
+        Err(_) => return false,
+    };
+    hash_pin(pin, &salt) == stored
+}
+
+fn split_hash(stored: &str) -> (&str, &str) {
+    match stored.split_once('$') {
+        Some((salt, digest)) => (salt, digest),
+        None => ("", ""),
+    }
+}
+
+static SALT_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+/// Sal de 8 bytes: reloj, PID, nombre y contador. Dos usuarios con el mismo PIN
+/// no comparten digest.
+fn new_salt(name: &str) -> [u8; 8] {
+    let seed = system_seconds()
+        .wrapping_mul(0x9e3779b97f4a7c15)
+        ^ (std::process::id() as u64).wrapping_mul(0xbf58476d1ce4e5b9)
+        ^ fnv64(name.as_bytes())
+        ^ SALT_COUNTER
+            .fetch_add(1, Ordering::Relaxed)
+            .wrapping_mul(0x94d049bb133111eb);
+    seed.to_le_bytes()
+}
+
+fn hex(bytes: &[u8]) -> String {
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for byte in bytes {
+        out.push_str(&format!("{byte:02x}"));
+    }
+    out
+}
+
+fn decode_hex(src: &str) -> Option<Vec<u8>> {
+    if !src.len().is_multiple_of(2) {
+        return None;
+    }
+    let bytes = src.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len() / 2);
+    for pair in bytes.chunks(2) {
+        let high = (pair[0] as char).to_digit(16)?;
+        let low = (pair[1] as char).to_digit(16)?;
+        out.push(u8::try_from(high * 16 + low).ok()?);
+    }
+    Some(out)
+}
+
+fn role_token(role: Role) -> &'static str {
+    match role {
+        Role::Admin => "admin",
+        Role::Manager => "manager",
+        Role::Cashier => "cashier",
+        Role::Viewer => "viewer",
+    }
+}
+
+fn role_from_token(token: &str) -> Option<Role> {
+    match token {
+        "admin" => Some(Role::Admin),
+        "manager" => Some(Role::Manager),
+        "cashier" => Some(Role::Cashier),
+        "viewer" => Some(Role::Viewer),
+        _ => None,
+    }
+}
+
+fn escape(src: &str) -> String {
+    let mut out = String::with_capacity(src.len());
+    for c in src.chars() {
+        match c {
+            '\\' => out.push_str("\\\\"),
+            ',' => out.push_str("\\,"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            _ => out.push(c),
+        }
+    }
+    out
+}
+
+fn unescape(src: &str) -> Option<String> {
+    let mut out = String::with_capacity(src.len());
+    let mut chars = src.chars();
+    while let Some(c) = chars.next() {
+        if c != '\\' {
+            out.push(c);
+            continue;
+        }
+        match chars.next()? {
+            '\\' => out.push('\\'),
+            ',' => out.push(','),
+            'n' => out.push('\n'),
+            'r' => out.push('\r'),
+            _ => return None,
+        }
+    }
+    Some(out)
+}
+
+fn split_fields(line: &str) -> Option<Vec<String>> {
+    let mut fields = Vec::new();
+    let mut field = String::new();
+    let mut escaped = false;
+    for c in line.chars() {
+        if escaped {
+            field.push('\\');
+            field.push(c);
+            escaped = false;
+        } else if c == '\\' {
+            escaped = true;
+        } else if c == ',' {
+            fields.push(std::mem::take(&mut field));
+        } else {
+            field.push(c);
+        }
+    }
+    if escaped {
+        return None;
+    }
+    fields.push(field);
+    Some(fields)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::AtomicU64;
+
+    /// Reloj de prueba: cada test tiene su propio contador, sin sleeps.
+    fn auth_at(clock: &'static AtomicU64) -> Auth {
+        Auth::with_clock(move || clock.load(Ordering::Relaxed))
+    }
+
+    impl Auth {
+        fn clone_users(&self) -> Vec<User> {
+            self.users.clone()
+        }
+    }
+
+    #[test]
+    fn login_correcto_e_incorrecto() {
+        let clock = Box::leak(Box::new(AtomicU64::new(0)));
+        let mut auth = auth_at(clock);
+        auth.add("ana", "1234", Role::Cashier).unwrap();
+        assert_eq!(auth.login("ana", "0000"), Err(AuthError::WrongPin));
+        assert_eq!(auth.login("ana", "1234"), Ok(Role::Cashier));
+        assert_eq!(auth.current().map(|u| u.name.as_str()), Some("ana"));
+        assert_eq!(auth.login("nobody", "1234"), Err(AuthError::UnknownUser));
+        auth.logout();
+        assert!(auth.current().is_none());
+    }
+
+    #[test]
+    fn usuario_deshabilitado_no_entra() {
+        let clock = Box::leak(Box::new(AtomicU64::new(0)));
+        let mut auth = auth_at(clock);
+        auth.add("cerrado", "1234", Role::Viewer).unwrap();
+        auth.users[0].active = false;
+        assert_eq!(auth.login("cerrado", "1234"), Err(AuthError::Disabled));
+        assert_eq!(auth.set_pin("cerrado", "1234", "5678"), Err(AuthError::Disabled));
+    }
+
+    #[test]
+    fn bloqueo_a_los_cinco_intentos_y_liberacion_por_tiempo() {
+        let clock = Box::leak(Box::new(AtomicU64::new(100)));
+        let mut auth = auth_at(clock);
+        auth.add("caja", "1234", Role::Cashier).unwrap();
+        for _ in 0..4 {
+            assert_eq!(auth.login("caja", "9999"), Err(AuthError::WrongPin));
+        }
+        assert_eq!(auth.lockout_remaining("caja"), None);
+        assert_eq!(auth.login("caja", "9999"), Err(AuthError::WrongPin));
+        assert_eq!(auth.lockout_remaining("caja"), Some(30));
+        assert_eq!(
+            auth.login("caja", "1234"),
+            Err(AuthError::Locked { seconds_left: 30 })
+        );
+
+        clock.store(129, Ordering::Relaxed);
+        assert_eq!(auth.lockout_remaining("caja"), Some(1));
+        clock.store(130, Ordering::Relaxed);
+        assert_eq!(auth.lockout_remaining("caja"), None);
+        assert_eq!(auth.login("caja", "1234"), Ok(Role::Cashier));
+        assert_eq!(auth.lockout_remaining("caja"), None);
+    }
+
+    #[test]
+    fn cambio_de_pin() {
+        let clock = Box::leak(Box::new(AtomicU64::new(0)));
+        let mut auth = auth_at(clock);
+        auth.add("ana", "1234", Role::Manager).unwrap();
+        let old_hash = auth.users[0].pin_hash.clone();
+        assert_eq!(auth.set_pin("ana", "0000", "5678"), Err(AuthError::WrongPin));
+        assert_eq!(auth.set_pin("ana", "1234", "5678"), Ok(()));
+        assert_ne!(auth.users[0].pin_hash, old_hash);
+        assert_eq!(auth.login("ana", "1234"), Err(AuthError::WrongPin));
+        assert_eq!(auth.login("ana", "5678"), Ok(Role::Manager));
+        assert_eq!(auth.set_pin("nobody", "1234", "5678"), Err(AuthError::UnknownUser));
+    }
+
+    #[test]
+    fn pin_debil_rechazado_y_default_semilla() {
+        let clock = Box::leak(Box::new(AtomicU64::new(0)));
+        let mut auth = auth_at(clock);
+        for weak in ["1", "12", "123", "0000", "1111", "12a4", ""] {
+            assert_eq!(auth.add("u", weak, Role::Viewer), Err(AuthError::WeakPin));
+        }
+        auth.seed_default();
+        assert_eq!(auth.login("admin", "0000"), Ok(Role::Admin));
+        assert_eq!(auth.set_pin("admin", "0000", "2222"), Err(AuthError::WeakPin));
+        assert_eq!(auth.set_pin("admin", "0000", "4821"), Ok(()));
+        assert_eq!(auth.login("admin", "0000"), Err(AuthError::WrongPin));
+        assert_eq!(auth.login("admin", "4821"), Ok(Role::Admin));
+        assert_eq!(auth.add("admin", "1234", Role::Viewer), Err(AuthError::DuplicateUser));
+        assert_eq!(auth.add("a,b", "1234", Role::Viewer), Err(AuthError::InvalidName));
+    }
+
+    #[test]
+    fn ida_y_vuelta_de_lineas() {
+        let clock = Box::leak(Box::new(AtomicU64::new(0)));
+        let mut auth = auth_at(clock);
+        auth.add("ana", "1234", Role::Manager).unwrap();
+        auth.add("caja 1", "5678", Role::Cashier).unwrap();
+        let mut disabled = auth.clone_users();
+        assert!(auth.login("ana", "1234").is_ok());
+        let lines = auth.to_lines();
+        assert_eq!(lines.lines().count(), 2);
+        let restored = Auth::from_lines(&lines);
+        assert_eq!(restored.to_lines(), lines);
+        assert_eq!(restored.users.len(), 2);
+        assert!(restored.current().is_none());
+        assert_eq!(restored.lockout_remaining("ana"), None);
+        disabled[1].active = false;
+        let mut auth2 = auth_at(clock);
+        auth2.users = disabled;
+        assert_eq!(auth2.login("caja 1", "5678"), Err(AuthError::Disabled));
+    }
+
+    #[test]
+    fn escape_de_nombre_con_coma() {
+        let clock = Box::leak(Box::new(AtomicU64::new(0)));
+        let mut auth = auth_at(clock);
+        // El nombre con coma no se puede agregar por la API; se construye para probar
+        // que el formato propio aguanta separadores escapados.
+        auth.users.push(User {
+            name: "apellido, nombre".to_owned(),
+            pin_hash: hash_pin("1234", &new_salt("x")),
+            role: Role::Viewer,
+            active: true,
+        });
+        let lines = auth.to_lines();
+        let mut restored = Auth::from_lines(&lines);
+        assert_eq!(restored.users[0].name, "apellido, nombre");
+        assert_eq!(restored.login("apellido, nombre", "1234"), Ok(Role::Viewer));
+    }
+
+    #[test]
+    fn permisos_por_rol() {
+        let cases = [
+            (Role::Admin, true, true, true, true, "Administrador"),
+            (Role::Manager, true, false, true, true, "Encargado"),
+            (Role::Cashier, false, false, true, false, "Cajero"),
+            (Role::Viewer, false, false, false, false, "Observador"),
+        ];
+        for (role, edit, delete, prices, cash, label) in cases {
+            assert_eq!(role.can_edit(), edit, "{role:?}");
+            assert_eq!(role.can_delete(), delete, "{role:?}");
+            assert_eq!(role.can_see_prices(), prices, "{role:?}");
+            assert_eq!(role.can_close_cash(), cash, "{role:?}");
+            assert_eq!(role.label_es(), label);
+        }
+    }
+
+    #[test]
+    fn hash_tiene_sal_y_no_guarda_el_pin() {
+        let salt_a = new_salt("ana");
+        let salt_b = new_salt("ana");
+        assert_ne!(salt_a, salt_b);
+        let a = hash_pin("1234", &salt_a);
+        let b = hash_pin("1234", &salt_b);
+        assert_ne!(a, b);
+        assert!(!a.contains("1234"));
+        assert!(verify_pin("1234", &a));
+        assert!(!verify_pin("4321", &a));
+    }
+}

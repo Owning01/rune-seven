@@ -11,18 +11,20 @@ path de Cargo y el target-dir apuntando a este repositorio.
   dashboard  KPIs, tabla de actividad ordenable, filtro por rango y StatusBar.
   crud       busqueda, alta, baja y completado sobre una lista.
   settings   panel de configuracion: categorias en sidebar, switches, radios y tema.
+  crm        contactos con embudo por etapa, busqueda, detalle y notas.
 
 -Lean deja las fuentes del sistema (Segoe UI/Tahoma) en vez de las embebidas: el exe
 pesa mas de 1 MB menos.
 -Accent elige el Win7Accent del kit (7 esquemas) y el color del icono incrustado.
 
-Los cuatro presets compilan y pasan cargo test tal como se generan.
+Los cinco presets compilan y pasan cargo test tal como se generan.
 
 .EXAMPLE
 .\scripts\new-win7-app.ps1 -Name mi-app-win7
 .\scripts\new-win7-app.ps1 -Name panel -Preset dashboard -Dest $env:TEMP\runew7-p-dash
 .\scripts\new-win7-app.ps1 -Name ajustes -Preset settings -Accent teal -Lean
 .\scripts\new-win7-app.ps1 -Name gestion -Preset crud -Accent emerald
+.\scripts\new-win7-app.ps1 -Name clientes -Preset crm -Accent emerald
 #>
 [CmdletBinding()]
 param(
@@ -30,7 +32,7 @@ param(
     [ValidatePattern('^[A-Za-z0-9][A-Za-z0-9_-]*$')]
     [string]$Name,
 
-    [ValidateSet('starter', 'dashboard', 'crud', 'settings')]
+    [ValidateSet('starter', 'dashboard', 'crud', 'settings', 'crm')]
     [string]$Preset = 'starter',
 
     [switch]$Lean,
@@ -129,7 +131,9 @@ foreach ($file in (Get-ChildItem -Recurse -File -LiteralPath $Dest)) {
         }
     }
     if ($file.Name -eq 'config.toml') {
-        $text = $text.Replace('../../target', $TargetDir)
+        # Solo el valor: el comentario del archivo tambien menciona la ruta relativa y
+        # reemplazarlo entero dejaba una ruta rota adentro del comentario.
+        $text = $text.Replace('target-dir = "../../target"', "target-dir = `"$TargetDir`"")
     }
     if ($text -ne $before) {
         [System.IO.File]::WriteAllText($file.FullName, $text, $utf8)

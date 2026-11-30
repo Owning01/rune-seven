@@ -15,7 +15,7 @@ use rune::{
     App, AppSpec, Cx, El, Key, KeyEvent, PerfProfile, ScrollSpec, Tx, WindowOptions, col,
 };
 use rune_kit::{
-    AppStorage, SettingsChange, SettingsPanel, StatusBar, Switch, Theme, Win7Accent,
+    AppStorage, Kit, SettingsChange, SettingsPanel, StatusBar, Switch, Theme, Win7Accent,
     Win7WindowShell, WindowPrefs,
 };
 
@@ -30,6 +30,17 @@ fn factory_prefs() -> WindowPrefs {
     let mut prefs = WindowPrefs::default();
     prefs.set_accent_scheme(ACCENT);
     prefs
+}
+
+/// Kit base del preset. Sale moderno; `new-win7-app.ps1 -Style win7` reescribe solo
+/// esta llamada (y la del test) al constructor `Kit::win7_with_accent`.
+fn styled_kit(dark: bool, accent: Win7Accent) -> Kit {
+    Kit::modern_with_accent(dark, accent)
+}
+
+/// El kit de la vista respeta tema, acento, densidad y escala guardados en `prefs.cfg`.
+fn kit(prefs: &WindowPrefs) -> Kit {
+    prefs.apply(styled_kit(prefs.dark, prefs.accent_scheme()))
 }
 
 /// El nombre en español del tema activo, para la barra de estado.
@@ -116,7 +127,7 @@ fn on_key(s: &mut State, ev: &KeyEvent, _: &mut Tx) -> bool {
 }
 
 fn view(s: &State, cx: &mut Cx<State>) -> El {
-    let k = s.prefs.to_kit();
+    let k = kit(&s.prefs);
     let system_dark = cx.system_dark();
 
     // La sección propia de la app: cualquier control ya construido entra como una fila más.
@@ -178,7 +189,7 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use rune::{Env, Mods, Runtime};
-    use rune_kit::Kit;
+    use rune_kit::{Density, accent_name};
 
     use super::*;
 
@@ -253,13 +264,15 @@ mod tests {
         tap(&mut rt, "settings-accent-emerald");
         assert_eq!(rt.state.prefs.accent, "emerald");
         assert_eq!(
-            rt.state.prefs.to_kit().c.bg_accent,
-            Kit::win7_with_accent(true, Win7Accent::Emerald).c.bg_accent
+            kit(&rt.state.prefs).c.bg_accent,
+            styled_kit(true, Win7Accent::Emerald).c.bg_accent
         );
 
         tap(&mut rt, "settings-density/segment0");
         assert_eq!(rt.state.prefs.density, "compact");
-        assert_eq!(rt.state.prefs.to_kit().radius.md, 4.5);
+        let mut standard = rt.state.prefs.clone();
+        standard.set_density(Density::Standard);
+        assert!(kit(&rt.state.prefs).radius.md < kit(&standard).radius.md, "Compact achica los radios");
     }
 
     #[test]
@@ -271,7 +284,7 @@ mod tests {
         assert_eq!(rt.state.prefs.accent, "violet");
 
         tap(&mut rt, "settings-reset");
-        assert_eq!(rt.state.prefs.accent, "cobalt", "ACCENT es el valor de fábrica de esta app");
+        assert_eq!(rt.state.prefs.accent, accent_name(ACCENT), "ACCENT es el valor de fábrica de esta app");
         assert_eq!(rt.state.prefs.density, "standard");
         assert_eq!(rt.state.prefs.font_scale, "100%");
         assert_eq!(rt.state.prefs.theme, Theme::Light);

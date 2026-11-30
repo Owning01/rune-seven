@@ -17,6 +17,7 @@ path de Cargo y el target-dir apuntando a este repositorio.
 -Lean deja las fuentes del sistema (Segoe UI/Tahoma) en vez de las embebidas: el exe
 pesa mas de 1 MB menos.
 -Accent elige el Win7Accent del kit (7 esquemas) y el color del icono incrustado.
+-Style modern|win7 elige el look del kit: modern (default, estetica 2026) o win7 (fidelidad Windows 7).
 
 Los seis presets compilan y pasan cargo test tal como se generan.
 
@@ -27,6 +28,7 @@ Los seis presets compilan y pasan cargo test tal como se generan.
 .\scripts\new-win7-app.ps1 -Name gestion -Preset crud -Accent emerald
 .\scripts\new-win7-app.ps1 -Name clientes -Preset crm -Accent emerald
 .\scripts\new-win7-app.ps1 -Name salon -Preset restaurant -Accent amber
+.\scripts\new-win7-app.ps1 -Name clasica -Preset starter -Style win7
 #>
 [CmdletBinding()]
 param(
@@ -41,6 +43,9 @@ param(
 
     [ValidateSet('cobalt', 'emerald', 'amber', 'crimson', 'slate', 'violet', 'teal')]
     [string]$Accent = 'cobalt',
+
+    [ValidateSet('modern', 'win7')]
+    [string]$Style = 'modern',
 
     [string]$Dest
 )
@@ -85,6 +90,7 @@ if ($Lean) {
 
 Write-Host "[new-win7-app] Plantilla: $Template"
 Write-Host "[new-win7-app] Preset:    $Preset"
+Write-Host "[new-win7-app] Estilo:    $Style"
 Write-Host "[new-win7-app] Acento:    $Accent"
 Write-Host "[new-win7-app] Fuentes:   $fontMode"
 Write-Host "[new-win7-app] Destino:   $Dest"
@@ -152,6 +158,14 @@ if ($mainText -notmatch 'const ACCENT: Win7Accent') {
     throw "El preset '$Preset' no expone const ACCENT: Win7Accent; revisa templates/win7-app/presets/$Preset.rs."
 }
 $mainText = [regex]::Replace($mainText, '(?m)^const ACCENT: Win7Accent = [^;]+;.*$', "const ACCENT: Win7Accent = Win7Accent::$accentEnum;")
+
+# Estilo: los presets nacen modernos. -Style win7 reescribe solo la llamada al
+# constructor del kit. El ancla ^ (linea completa) evita tocar comentarios ni el enum.
+$fromKit = if ($Style -eq 'modern') { 'Kit::win7_with_accent' } else { 'Kit::modern_with_accent' }
+$toKit = if ($Style -eq 'modern') { 'Kit::modern_with_accent' } else { 'Kit::win7_with_accent' }
+$kitPattern = '(?m)^(\s*)' + [regex]::Escape($fromKit) + '\('
+$kitReplacement = '${1}' + $toKit + '('
+$mainText = [regex]::Replace($mainText, $kitPattern, $kitReplacement)
 [System.IO.File]::WriteAllText($mainPath, $mainText, $utf8)
 
 $buildPath = Join-Path $Dest 'build.rs'
@@ -160,7 +174,7 @@ $buildText = [regex]::Replace($buildText, '(?m)^const ACCENT: \(u8, u8, u8\) = [
 [System.IO.File]::WriteAllText($buildPath, $buildText, $utf8)
 
 $quote = [char]34
-Write-Host "[new-win7-app] Listo. Preset '$Preset', acento '$Accent'; $changed archivos ajustados; $skipped entradas descartadas."
+Write-Host "[new-win7-app] Listo. Preset '$Preset', estilo '$Style', acento '$Accent'; $changed archivos ajustados; $skipped entradas descartadas."
 Write-Host ''
 Write-Host 'Comandos listos (ejecutalos desde la raiz del repo):' -ForegroundColor Green
 $leanFlag = ''

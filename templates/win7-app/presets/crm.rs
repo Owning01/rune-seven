@@ -890,10 +890,10 @@ fn civil_from_days(days: i64) -> (i64, u32, u32) {
 // Vista
 // ---------------------------------------------------------------------------
 
-/// Kit::win7 con el acento de ACCENT: hue y chroma del esquema, luminosidad OKLCH
+/// Kit::modern con el acento de ACCENT: hue y chroma del esquema, luminosidad OKLCH
 /// calibrada a WCAG AA por modo.
 fn kit(dark: bool) -> Kit {
-    Kit::win7_with_accent(dark, ACCENT)
+    Kit::modern_with_accent(dark, ACCENT)
 }
 
 fn table_state(state: &State) -> &TableState {
@@ -1135,7 +1135,7 @@ fn view(state: &State, _cx: &mut Cx<State>) -> El {
     // El titulo reescribe la clave de su hijo directo ("win-trailing"), asi que el boton
     // viaja dentro de un contenedor y conserva la clave "theme".
     let bar = WindowTitlebar::new(APP_NAME)
-        .subtitle("Clientes · embudo · Win7 SP1")
+        .subtitle("Clientes · embudo")
         .badge("v1.0")
         .trailing(row().key("theme-wrap").center_y().child(theme))
         .build_for::<State>(&k);
@@ -1326,8 +1326,8 @@ fn view(state: &State, _cx: &mut Cx<State>) -> El {
         .key("root")
         .w_full()
         .h_full()
-        .padding(12.0)
-        .gap(8.0)
+        .padding(16.0)
+        .gap(12.0)
         .fill(c.page)
         .child(bar)
         .child(kpis)

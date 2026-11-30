@@ -33,8 +33,8 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 use rune::{
-    Align, App, AppSpec, Cx, El, Key, KeyEvent, PerfProfile, ScrollSpec, TextStyle, Tx, WindowOptions,
-    col, el, row, text,
+    Align, App, AppSpec, Color, Cx, El, Key, KeyEvent, PerfProfile, ScrollSpec, TextStyle, Tx,
+    WindowOptions, col, el, row, text,
 };
 use rune_kit::{
     AppStorage, Badge, BadgeTone, Button, ButtonVariant, ControlSize, Divider, EmptyState, Kit, Kbd,
@@ -806,10 +806,10 @@ fn tecla(s: &mut State, ev: &KeyEvent, _: &mut Tx) -> bool {
     }
 }
 
-/// Kit::win7 con el acento de ACCENT: hue y chroma del esquema, luminosidad OKLCH
+/// Kit::modern con el acento de ACCENT: hue y chroma del esquema, luminosidad OKLCH
 /// calibrada a WCAG AA por modo, así que cambiar de acento nunca rompe el contraste.
 fn kit(dark: bool) -> Kit {
-    Kit::win7_with_accent(dark, ACCENT)
+    Kit::modern_with_accent(dark, ACCENT)
 }
 
 /// Un paso de la escala del kit sobre el cuerpo, para los textos con jerarquía.
@@ -863,7 +863,7 @@ fn tarjeta_mesa(s: &State, k: &Kit, indice: usize) -> El {
         .gap(0.0)
         .radius(k.radius.md)
         .fill(fondo)
-        .border(1.0, borde)
+        .border(1.0, if k.sheen { borde } else { Color::TRANSPARENT })
         .hover(c.hover)
         .press(c.pressed)
         .focusable(true)
@@ -914,7 +914,7 @@ fn fila_cocina(s: &State, k: &Kit, indice: usize) -> El {
         .center_y()
         .radius(k.radius.sm)
         .fill(fondo)
-        .border(1.0, borde);
+        .border(1.0, if k.sheen { borde } else { Color::TRANSPARENT });
     if !listo {
         fila = fila
             .hover(c.hover)
@@ -1014,8 +1014,8 @@ fn fila_item(s: &State, k: &Kit, indice: usize, fila: usize, item: &ItemPedido) 
         .px(9.0)
         .py(6.0)
         .radius(k.radius.sm)
-        .fill(c.bg_base)
-        .border(1.0, c.border_weak)
+        .fill(if k.sheen { c.bg_base } else { c.layer_02 })
+        .border(1.0, if k.sheen { c.border_weak } else { Color::TRANSPARENT })
         .child(
             row()
                 .w_full()
@@ -1138,8 +1138,8 @@ fn fila_plato(s: &State, k: &Kit, plato: usize, definicion: &Plato) -> El {
         .gap(6.0)
         .center_y()
         .radius(k.radius.sm)
-        .fill(c.bg_base)
-        .border(1.0, c.border_weak);
+        .fill(if k.sheen { c.bg_base } else { c.layer_02 })
+        .border(1.0, if k.sheen { c.border_weak } else { Color::TRANSPARENT });
     if !cerrada {
         fila = fila
             .hover(c.hover)
@@ -1227,7 +1227,7 @@ fn view(s: &State, _: &mut Cx<State>) -> El {
             .child(Switch::new(s.dark).label("Oscuro").on_toggle(|st: &mut State| st.alternar_tema()).build(&k)),
     );
     let barra = WindowTitlebar::new("Bodegón Rune")
-        .subtitle("Salón · Win7 SP1")
+        .subtitle("Salón · 12 mesas")
         .badge("12 mesas")
         .trailing(tema)
         .build_for::<State>(&k);

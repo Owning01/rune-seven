@@ -42,11 +42,11 @@ impl Default for State {
     }
 }
 
-/// `Kit::win7` con el acento de `ACCENT`: hue y chroma del esquema, luminosidad OKLCH
+/// `Kit::modern` con el acento de `ACCENT`: hue y chroma del esquema, luminosidad OKLCH
 /// calibrada a WCAG AA por modo (5.2:1 con la tinta del modo claro y 4.6:1 con la del oscuro),
 /// así que cambiar de acento nunca rompe el contraste de un botón, un switch, un foco ni un enlace.
 fn kit(dark: bool) -> Kit {
-    Kit::win7_with_accent(dark, ACCENT)
+    Kit::modern_with_accent(dark, ACCENT)
 }
 
 fn view(s: &State, _: &mut Cx<State>) -> El {

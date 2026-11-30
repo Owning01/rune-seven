@@ -30,7 +30,7 @@ La regla es simple: **`win7-fast` para trabajar, `release` para entregar**. `dev
 
 ## Presets
 
-`-Preset` elige el `main.rs` inicial. Los seis compilan y pasan `cargo test` tal como se generan.
+`-Preset` elige el `main.rs` inicial. Los seis salen con el kit moderno (estética 2026), compilan y pasan `cargo test` tal como se generan. Con `-Style win7` cualquiera arranca con el look clásico.
 
 | Preset | Contenido | Tests |
 | :--- | :--- | :--- |
@@ -47,10 +47,27 @@ La regla es simple: **`win7-fast` para trabajar, `release` para entregar**. `dev
 .\scripts\new-win7-app.ps1 -Name gestion -Preset crud -Lean -Dest $env:TEMP\gestion-win7
 .\scripts\new-win7-app.ps1 -Name clientes -Preset crm -Accent emerald
 .\scripts\new-win7-app.ps1 -Name salon -Preset restaurant -Accent amber
+.\scripts\new-win7-app.ps1 -Name clasica -Preset dashboard -Style win7
 ```
 
 - `-Lean` deja `default = []` en `Cargo.toml`: usa Segoe UI/Tahoma del sistema y el exe pesa 1,09 MB menos.
 - `-Accent cobalt|emerald|amber|crimson|slate|violet|teal` cambia el acento del kit (enum `Win7Accent`) y el RGB del icono incrustado.
+
+## Estilos
+
+`-Style` elige el kit con el que nace la app. El default es `modern`.
+
+| Estilo | Kit | Cómo se ve |
+| :--- | :--- | :--- |
+| `modern` (default) | `Kit::modern` / `Kit::modern_with_accent` | Estética 2026: superficies sin borde, una elevación, botones planos, chips tintados, tabla de 34 pt con la fuente del cuerpo, barra de título a la izquierda y escala 13 pt. |
+| `win7` | `Kit::win7` / `Kit::win7_with_accent` | Fidelidad Windows 7: hairlines, cromo Aero, chips llenos, tabla densa de 28 pt, título centrado con badge y escala 14 pt. |
+
+El acento funciona igual en los dos estilos: `-Accent` reescribe el enum `Win7Accent` y el RGB del icono del exe.
+
+```powershell
+.\scripts\new-win7-app.ps1 -Name moderna -Preset dashboard                 # modern, default
+.\scripts\new-win7-app.ps1 -Name clasica -Preset dashboard -Style win7      # Windows 7 clásico
+```
 
 ## Tamaño y consumo
 

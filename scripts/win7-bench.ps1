@@ -27,8 +27,11 @@ $ErrorActionPreference = 'Stop'
 
 $Repo = Split-Path -Parent $PSScriptRoot
 $share = Join-Path $Repo 'vm-share'
-if (-not $Name) { $Name = $Package }
+# El nombre que manda es el del archivo, no -Package: reusar el nombre de otra app hizo que
+# la copia cayera sobre un exe en ejecucion, fallara y se midiera la app vieja.
 if (-not $Exe) { $Exe = Join-Path $Repo "target\release\$Package.exe" }
+$leaf = [System.IO.Path]::GetFileNameWithoutExtension($Exe)
+if (-not $Name) { $Name = $leaf }
 if (-not (Test-Path -LiteralPath $Exe)) { throw "No existe el exe: $Exe" }
 
 $mcp = Join-Path $PSScriptRoot 'win7_mcp.py'
@@ -36,11 +39,11 @@ $health = & python $mcp health 2>&1 | Out-String
 if ($LASTEXITCODE -ne 0) { throw ("El agente de la VM no responde. Corré install.bat del compartido." + [Environment]::NewLine + $health) }
 
 New-Item -ItemType Directory -Path $share -Force | Out-Null
-Copy-Item -LiteralPath $Exe -Destination (Join-Path $share "$Package.exe") -Force
+Copy-Item -LiteralPath $Exe -Destination (Join-Path $share "$leaf.exe") -Force
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'guest\bench-app.ps1') -Destination (Join-Path $share 'bench-app.ps1') -Force
 
 $argsFile = Join-Path ([System.IO.Path]::GetTempPath()) 'runew7-bench.json'
-$json = @{ command = "powershell -ExecutionPolicy Bypass -File \\VBOXSVR\runew7_share\bench-app.ps1 -Source \\VBOXSVR\runew7_share\$Package.exe -Dest C:\runew7\$Package.exe -Name $Name" } | ConvertTo-Json -Compress
+$json = @{ command = "powershell -ExecutionPolicy Bypass -File \\VBOXSVR\runew7_share\bench-app.ps1 -Source \\VBOXSVR\runew7_share\$leaf.exe -Dest C:\runew7\$leaf.exe -Name $Name" } | ConvertTo-Json -Compress
 [System.IO.File]::WriteAllText($argsFile, $json, [System.Text.UTF8Encoding]::new($false))
 
 $raw = & python $mcp exec --args-file $argsFile --timeout 120 2>&1 | Out-String

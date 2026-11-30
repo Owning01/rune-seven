@@ -3,7 +3,10 @@ param([string]$Source, [string]$Dest, [string]$Name)
 # PowerShell 2.0: sin -shl, sin clases modernas, sin ConvertFrom-Json.
 $p = Get-Process $Name -ErrorAction SilentlyContinue
 if ($p -ne $null) { Stop-Process -Id $p.Id -Force; Start-Sleep -Milliseconds 800 }
-Copy-Item $Source $Dest -Force
+# Borrar antes de copiar: si la copia falla, no queda un exe viejo para medir por error.
+if (Test-Path $Dest) { Remove-Item $Dest -Force -ErrorAction SilentlyContinue }
+Copy-Item $Source $Dest -Force -ErrorAction SilentlyContinue
+if (-not (Test-Path $Dest)) { Write-Output "copy_fallo=1"; exit 1 }
 $clock = [System.Diagnostics.Stopwatch]::StartNew()
 $proc = Start-Process -FilePath $Dest -PassThru
 $visible = $false

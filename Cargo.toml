@@ -19,6 +19,7 @@ members = [
     "examples/kit-gallery",
     "examples/win7-pos",
     "examples/win7-verify",
+    "examples/preview-date",
 ]
 
 [workspace.package]

@@ -56,9 +56,19 @@ def call(host, port, tool, arguments, timeout):
 
 
 def main():
+    # The guest answers in the console code page; a character outside it must not crash the
+    # client with UnicodeEncodeError right when it is reporting a real result.
+    try:
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    except (AttributeError, OSError):
+        pass
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("tool", help="tool name (health, screenshot, launch, exec, ...)")
     parser.add_argument("args", nargs="?", default="{}", help="JSON object with tool arguments")
+    parser.add_argument(
+        "--args-file",
+        help="read the JSON object from this file instead of argv: PowerShell mangles quotes",
+    )
     parser.add_argument("--host", default=os.environ.get("WIN7_MCP_HOST", "127.0.0.1"))
     parser.add_argument("--port", type=int, default=int(os.environ.get("WIN7_MCP_PORT", "18765")))
     parser.add_argument("--timeout", type=float, default=15.0)
@@ -66,7 +76,9 @@ def main():
     options = parser.parse_args()
 
     try:
-        arguments = json.loads(options.args)
+        # utf-8-sig: PowerShell's Set-Content writes a BOM and json rejects it.
+        raw = open(options.args_file, encoding="utf-8-sig").read() if options.args_file else options.args
+        arguments = json.loads(raw)
     except json.JSONDecodeError as error:
         parser.error("args must be a JSON object: {}".format(error))
     if not isinstance(arguments, dict):

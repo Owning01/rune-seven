@@ -12,7 +12,21 @@ Rune para **Windows 7 SP1** y equipos viejos. Sin DX12, sin Vulkan, sin Redistri
 
 `new-win7-app.ps1` copia `templates/win7-app` a `apps\mi-app-win7` y deja los comandos listos. `dev-win7.ps1 -Snap <ruta.png>` renderiza un PNG 1x sin ventana ni GPU. `ship-win7.ps1` compila, exige `win7-audit --require-manifest` con exit code 0 y deja en `dist\mi-app-win7-win7\` el exe, `audit-report.json` y `size-report.txt`; con `-Zip` los empaqueta en `mi-app-win7-win7-x64.zip`.
 
-Los tres scripts fijan `CARGO_TARGET_DIR=G:\Proyectos\_herramientas\runew7\target`. La primera app compila Rune; las siguientes reutilizan el caché: de ~7,5 min a segundos.
+Los tres scripts fijan `CARGO_TARGET_DIR=G:\Proyectos\_herramientas\runew7\target`, así que el caché se comparte entre apps.
+
+## Velocidad de compilación
+
+Medido en esta máquina, con otros dos `cargo` compilando a la vez (o sea, un techo, no un piso):
+
+| Caso | Perfil | Tiempo |
+| :--- | :--- | :--- |
+| Primera app de todas (compila Rune + enlaza) | `release` | 6 min 22 s |
+| Segunda app (sólo enlaza) | `release` | 2 min 46 s |
+| Primera app de todas | `win7-fast` | 2 min 00 s |
+| **Editar `main.rs` y tener el exe** | `win7-fast` | **2 s** |
+| Nada cambió | `win7-fast` | 1 s |
+
+La regla es simple: **`win7-fast` para trabajar, `release` para entregar**. `dev-win7.ps1` ya usa `win7-fast` por defecto; el LTO de `release` sólo se paga una vez por versión.
 
 ## Presets
 

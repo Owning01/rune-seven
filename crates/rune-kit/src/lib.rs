@@ -339,3 +339,32 @@ pub fn root(base: El, overlays: impl IntoIterator<Item = El>) -> El {
         None => root,
     }
 }
+
+
+// ---------------------------------------------------------------------------
+// Modulos de plataforma para apps: fechas, datos, impresion y distribucion.
+// Cada uno vive en su archivo y exporta con glob; no cambian la API existente.
+// ---------------------------------------------------------------------------
+mod calendar;
+mod chart;
+mod command_palette;
+mod date;
+mod high_contrast;
+mod i18n;
+mod license;
+mod pos;
+mod single_instance;
+mod store;
+mod wizard;
+
+pub use calendar::*;
+pub use chart::*;
+pub use command_palette::*;
+pub use date::*;
+pub use high_contrast::*;
+pub use i18n::*;
+pub use license::*;
+pub use pos::*;
+pub use single_instance::*;
+pub use store::*;
+pub use wizard::*;

@@ -30,7 +30,7 @@ La regla es simple: **`win7-fast` para trabajar, `release` para entregar**. `dev
 
 ## Presets
 
-`-Preset` elige el `main.rs` inicial. Los cinco compilan y pasan `cargo test` tal como se generan.
+`-Preset` elige el `main.rs` inicial. Los seis compilan y pasan `cargo test` tal como se generan.
 
 | Preset | Contenido | Tests |
 | :--- | :--- | :--- |
@@ -39,12 +39,14 @@ La regla es simple: **`win7-fast` para trabajar, `release` para entregar**. `dev
 | `crud` | `TextInput` de búsqueda, alta, baja y completado sobre una lista, con `StatusBar`. | 2 |
 | `settings` | Panel de configuración: sidebar de categorías, `Switch`, `RadioGroup`, tema claro/oscuro y `StatusBar`. | 4 |
 | `crm` | Contactos con embudo de 5 etapas, 3 KPIs, búsqueda sin acentos, `Table` ordenable, detalle con notas, persistencia y atajos. Entra en 800×600. | 9 |
+| `restaurant` | 12 mesas en grilla 4×3 con estado, pedido por mesa con cantidades y total, cocina con pedidos en preparación/listo, caja con historial del día, persistencia y atajos `1`..`9`/`Enter`/`Supr`/`F2`. Entra en 800×600. | 9 |
 
 ```powershell
 .\scripts\new-win7-app.ps1 -Name panel -Preset dashboard
 .\scripts\new-win7-app.ps1 -Name ajustes -Preset settings -Accent teal
 .\scripts\new-win7-app.ps1 -Name gestion -Preset crud -Lean -Dest $env:TEMP\gestion-win7
 .\scripts\new-win7-app.ps1 -Name clientes -Preset crm -Accent emerald
+.\scripts\new-win7-app.ps1 -Name salon -Preset restaurant -Accent amber
 ```
 
 - `-Lean` deja `default = []` en `Cargo.toml`: usa Segoe UI/Tahoma del sistema y el exe pesa más de 1 MB menos.

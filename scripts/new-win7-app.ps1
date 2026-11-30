@@ -12,12 +12,13 @@ path de Cargo y el target-dir apuntando a este repositorio.
   crud       busqueda, alta, baja y completado sobre una lista.
   settings   panel de configuracion: categorias en sidebar, switches, radios y tema.
   crm        contactos con embudo por etapa, busqueda, detalle y notas.
+  restaurant salon de un restaurante: 12 mesas en grilla, pedido por mesa, cocina y caja.
 
 -Lean deja las fuentes del sistema (Segoe UI/Tahoma) en vez de las embebidas: el exe
 pesa mas de 1 MB menos.
 -Accent elige el Win7Accent del kit (7 esquemas) y el color del icono incrustado.
 
-Los cinco presets compilan y pasan cargo test tal como se generan.
+Los seis presets compilan y pasan cargo test tal como se generan.
 
 .EXAMPLE
 .\scripts\new-win7-app.ps1 -Name mi-app-win7
@@ -25,6 +26,7 @@ Los cinco presets compilan y pasan cargo test tal como se generan.
 .\scripts\new-win7-app.ps1 -Name ajustes -Preset settings -Accent teal -Lean
 .\scripts\new-win7-app.ps1 -Name gestion -Preset crud -Accent emerald
 .\scripts\new-win7-app.ps1 -Name clientes -Preset crm -Accent emerald
+.\scripts\new-win7-app.ps1 -Name salon -Preset restaurant -Accent amber
 #>
 [CmdletBinding()]
 param(
@@ -32,7 +34,7 @@ param(
     [ValidatePattern('^[A-Za-z0-9][A-Za-z0-9_-]*$')]
     [string]$Name,
 
-    [ValidateSet('starter', 'dashboard', 'crud', 'settings', 'crm')]
+    [ValidateSet('starter', 'dashboard', 'crud', 'settings', 'crm', 'restaurant')]
     [string]$Preset = 'starter',
 
     [switch]$Lean,

@@ -28,6 +28,8 @@
 //! win7-verify.exe --snap verify-gallery-light.png --scene gallery --scale 1
 //! win7-verify.exe --snap verify-gallery-dark.png --scene gallery-dark --scale 1
 //! win7-verify.exe --snap verify-gallery-emerald.png --scene gallery-emerald --scale 1
+//! win7-verify.exe --snap verify-gallery-modern.png --scene modern --scale 1
+//! win7-verify.exe --snap verify-gallery-modern-dark.png --scene modern-dark --scale 1
 //! win7-verify.exe --snap verify-type.png --scene type --scale 1
 //! win7-verify.exe --snap verify-controls.png --scene controls --scale 1
 //! win7-verify.exe --snap verify-settings.png --scene settings --scale 1
@@ -89,12 +91,22 @@ impl View {
     }
 }
 
+/// El look con el que se dibuja la misma galería: el de Win7 o el moderno.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+enum KitKind {
+    #[default]
+    Win7,
+    Modern,
+}
+
 struct State {
     counter: i32,
     active: bool,
     profile: PerfProfile,
     dark: bool,
-    /// Esquema de acento del kit Win7 (7 esquemas de `Win7Accent::ALL`).
+    /// Look de la galería. Las escenas `modern*` lo ponen en `Modern`.
+    kit_kind: KitKind,
+    /// Esquema de acento del kit (7 esquemas de `Win7Accent::ALL`).
     accent: Win7Accent,
     view: View,
     /// La acción del último control, como feedback en la barra de estado.
@@ -138,6 +150,7 @@ impl Default for State {
             active: false,
             profile: PerfProfile::Balanced,
             dark: false,
+            kit_kind: KitKind::Win7,
             accent: Win7Accent::Cobalt,
             view: View::Verify,
             last_action: "",
@@ -194,9 +207,18 @@ fn accent_name(accent: Win7Accent) -> &'static str {
         .map_or("Cobalto", |(_, name)| *name)
 }
 
+/// El kit base de un look, con el tema y el acento dados. La vista y las muestras
+/// de acento pasan por esta función: ninguna escena duplica la construcción del kit.
+fn kit_for_kind(kind: KitKind, dark: bool, accent: Win7Accent) -> Kit {
+    match kind {
+        KitKind::Win7 => Kit::win7_with_accent(dark, accent),
+        KitKind::Modern => Kit::modern_with_accent(dark, accent),
+    }
+}
+
 /// El kit del estado: apariencia, acento, densidad y escala de texto de las preferencias.
 fn kit_for(state: &State) -> Kit {
-    Kit::win7_with_accent(state.dark, state.accent)
+    kit_for_kind(state.kit_kind, state.dark, state.accent)
         .with_font_scale(state.prefs.font_scale_kind())
         .with_density(state.prefs.density_kind())
 }
@@ -500,14 +522,18 @@ fn gallery_card(
     if state.guides {
         head = head.child(el().key("card-rule").h(1.0).w(120.0).fill(k.c.border_muted));
     }
+    // The modern kit separates a card from the page by surface and one soft shadow; an
+    // explicit hairline would paint over that and turn the demo into the Win7 look again.
+    let modern = matches!(state.kit_kind, KitKind::Modern);
     let mut card = col().key(key).w_full().h(height).padding(12.0).gap(8.0)
-        .radius(k.radius.lg).fill(k.c.bg_base)
-        .border(
+        .radius(k.radius.lg).fill(k.c.bg_base);
+    if !modern {
+        card = card.border(
             if state.thick { 2.0 } else { 1.0 },
             if state.thick { k.c.border_strong } else { k.c.border_base },
-        )
-        .child(head)
-        .child(body);
+        );
+    }
+    card = card.child(head).child(body);
     if state.shadows {
         card = k.elevate(card, &k.elevation.raised);
     }
@@ -582,7 +608,7 @@ fn gallery_delete(state: &mut State) {
 
 /// Una muestra de acento: el color real del esquema y un anillo cuando está elegido.
 fn accent_swatch(index: usize, accent: Win7Accent, label: &'static str, state: &State, k: &Kit) -> El {
-    let swatch = Kit::win7_with_accent(state.dark, accent).c.bg_accent;
+    let swatch = kit_for_kind(state.kit_kind, state.dark, accent).c.bg_accent;
     let selected = state.accent == accent;
     let chip = el().key(format!("gal-accent-{index}")).role("button").label(label).focusable(true)
         .checked(selected)
@@ -1448,9 +1474,10 @@ fn status_bar(state: &State, k: &Kit) -> El {
             .build(k),
         View::Gallery => {
             let action = if state.last_action.is_empty() { "sin acciones" } else { state.last_action };
+            let gallery = if state.kit_kind == KitKind::Modern { "Galería Modern" } else { "Galería Win7" };
             StatusBar::new()
                 .left(format!(
-                    "Galería Win7 96 DPI · Acento: {} · Último botón: {action}",
+                    "{gallery} 96 DPI · Acento: {} · Último botón: {action}",
                     accent_name(state.accent)
                 ))
                 .badge(theme, theme_badge)
@@ -1576,6 +1603,33 @@ fn gallery_emerald(state: &mut State) {
     state.last_action = "Verde azulado";
 }
 
+/// La misma galería que `gallery`, con el kit moderno en claro.
+fn modern(state: &mut State) {
+    gallery(state);
+    state.kit_kind = KitKind::Modern;
+}
+
+/// La misma galería que `gallery-dark`, con el kit moderno en oscuro.
+fn modern_dark(state: &mut State) {
+    gallery_dark(state);
+    state.kit_kind = KitKind::Modern;
+}
+
+fn modern_controls(state: &mut State) {
+    controls_scene(state);
+    state.kit_kind = KitKind::Modern;
+}
+
+fn modern_typography(state: &mut State) {
+    type_scene(state);
+    state.kit_kind = KitKind::Modern;
+}
+
+fn modern_settings(state: &mut State) {
+    settings_scene(state);
+    state.kit_kind = KitKind::Modern;
+}
+
 fn type_scene(state: &mut State) {
     state.view = View::Type;
 }
@@ -1632,6 +1686,11 @@ static SCENES: &[Scene] = &[
     ("gallery", gallery),
     ("gallery-dark", gallery_dark),
     ("gallery-emerald", gallery_emerald),
+    ("modern", modern),
+    ("modern-dark", modern_dark),
+    ("modern-controls", modern_controls),
+    ("modern-typography", modern_typography),
+    ("modern-settings", modern_settings),
     ("type", type_scene),
     ("type-dark", type_dark),
     ("controls", controls_scene),

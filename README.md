@@ -2,6 +2,12 @@
 
 Rune para **Windows 7 SP1** y equipos viejos. Sin DX12, sin Vulkan, sin Redistributable de VC++. Copiás la plantilla, previsualizás en segundos, auditás y empaquetás.
 
+## Manual
+
+**[Abrir el manual](MANUAL.html)** — o doble clic en `MANUAL.html`, en la raíz del repo.
+
+El manual HTML trae el inventario completo de componentes con sus firmas reales, los tokens de los dos kits, las capturas de cada escena, los seis presets, las recetas y las reglas del repo. Es la fuente de verdad de la API: si el código y el manual no coinciden, el bug es del manual, y se arregla regenerándolo (`docs/manual/README.md`).
+
 ## Inicio rápido
 
 ```powershell

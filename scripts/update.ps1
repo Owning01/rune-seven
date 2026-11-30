@@ -56,14 +56,15 @@ function Get-ZipEntryExe([string]$root, [string]$wanted) {
         if (Test-Path -LiteralPath $direct -PathType Leaf) {
             return $direct
         }
-        $matches = @(Get-ChildItem -LiteralPath $root -Recurse -Filter $wanted | Where-Object { -not $_.PSIsContainer })
-        if ($matches.Count -eq 0) {
+        # No usar $matches: es una variable automatica de PowerShell y un -match cercano la pisaria.
+        $found = @(Get-ChildItem -LiteralPath $root -Recurse -Filter $wanted | Where-Object { -not $_.PSIsContainer })
+        if ($found.Count -eq 0) {
             throw ("No se encontro " + $wanted + " dentro del zip.")
         }
-        if ($matches.Count -gt 1) {
-            throw ("Hay " + $matches.Count + " archivos llamados " + $wanted + " en el zip.")
+        if ($found.Count -gt 1) {
+            throw ("Hay " + $found.Count + " archivos llamados " + $wanted + " en el zip.")
         }
-        return $matches[0].FullName
+        return $found[0].FullName
     }
     $exes = @(Get-ChildItem -LiteralPath $root -Recurse -Filter '*.exe' | Where-Object { -not $_.PSIsContainer })
     if ($exes.Count -eq 0) {

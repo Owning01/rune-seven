@@ -18,3 +18,5 @@ __pycache__/
 
 vm-share/*.exe
 vm-share/*.dll
+dist/
+

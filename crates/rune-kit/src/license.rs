@@ -238,7 +238,7 @@ impl License {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum LicenseError {
     BadSignature,
-    Expired { days_left: i64 },
+    Expired { days_ago: i64 },
     WrongMachine,
 }
 
@@ -246,7 +246,10 @@ impl fmt::Display for LicenseError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             LicenseError::BadSignature => f.write_str("firma de licencia no valida"),
-            LicenseError::Expired { days_left } => write!(f, "licencia vencida hace {} dias", -days_left),
+            LicenseError::Expired { days_ago } => {
+                let unit = if *days_ago == 1 { "dia" } else { "dias" };
+                write!(f, "licencia vencida hace {days_ago} {unit}")
+            }
             LicenseError::WrongMachine => f.write_str("la licencia corresponde a otro equipo"),
         }
     }
@@ -263,8 +266,10 @@ pub fn check(license: &License, signature: &str, secret: &str, now: i64) -> Resu
         return Err(LicenseError::WrongMachine);
     }
     if license.expires < now {
-        let days_left = license.expires.saturating_sub(now).div_euclid(86_400);
-        return Err(LicenseError::Expired { days_left });
+        // El contrato publico dice cuantos dias pasaron desde el vencimiento, siempre >= 1:
+        // una licencia que vencio hace una hora ya esta vencida hace un dia.
+        let days_ago = now.saturating_sub(license.expires).div_euclid(86_400).max(1);
+        return Err(LicenseError::Expired { days_ago });
     }
     Ok(())
 }
@@ -337,6 +342,6 @@ mod tests {
         let license = licencia(expires, machine_id());
         let signature = sign(&license.payload(), "secreto");
         let now = expires + 86_400 * 3;
-        assert_eq!(check(&license, &signature, "secreto", now), Err(LicenseError::Expired { days_left: -3 }));
+        assert_eq!(check(&license, &signature, "secreto", now), Err(LicenseError::Expired { days_ago: 3 }));
     }
 }

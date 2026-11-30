@@ -47,6 +47,13 @@ pub enum SortDir {
 }
 
 impl SortDir {
+    /// Alias corto de [`SortDir::Ascending`], para `TableViewState`.
+    #[allow(non_upper_case_globals)]
+    pub const Asc: SortDir = SortDir::Ascending;
+    /// Alias corto de [`SortDir::Descending`], para `TableViewState`.
+    #[allow(non_upper_case_globals)]
+    pub const Desc: SortDir = SortDir::Descending;
+
     pub fn flip(self) -> SortDir {
         match self {
             SortDir::Ascending => SortDir::Descending,
@@ -66,6 +73,83 @@ impl SortDir {
 enum Width {
     Fixed(f32),
     Flex(f32),
+}
+
+/// Filtro y orden de una vista sobre filas que la app guarda como vectores de texto.
+/// No posee las filas: visible devuelve los indices que hay que mostrar, en el orden elegido.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct TableViewState {
+    /// Columna y sentido del orden; None deja el orden original.
+    pub sort: Option<(usize, SortDir)>,
+    /// Texto a buscar, sin acentos y sin distincion de mayusculas.
+    pub query: String,
+}
+
+impl TableViewState {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// La misma columna invierte el sentido; otra columna empieza ascendente.
+    pub fn toggle_sort(&mut self, column: usize) {
+        self.sort = Some(match self.sort {
+            Some((c, d)) if c == column => (column, d.flip()),
+            _ => (column, SortDir::Ascending),
+        });
+    }
+
+    /// Los indices visibles: primero los que contienen query en cualquier celda, despues
+    /// ordenados por la columna elegida. El desempate es el indice original, asi que el orden
+    /// es estable y un cambio de sentido no reordena los valores repetidos.
+    pub fn visible(&self, rows: &[Vec<String>]) -> Vec<usize> {
+        let needle = fold(&self.query);
+        let mut indices: Vec<usize> = (0..rows.len())
+            .filter(|&i| needle.is_empty() || rows[i].iter().any(|cell| fold(cell).contains(&needle)))
+            .collect();
+        if let Some((column, dir)) = self.sort {
+            indices.sort_by(|&a, &b| {
+                let (x, y) = (cell(&rows[a], column), cell(&rows[b], column));
+                let cmp = match (x.parse::<f64>(), y.parse::<f64>()) {
+                    (Ok(x), Ok(y)) => x.partial_cmp(&y).unwrap_or(std::cmp::Ordering::Equal),
+                    _ => fold(x).cmp(&fold(y)),
+                };
+                dir.apply(cmp).then_with(|| a.cmp(&b))
+            });
+        }
+        indices
+    }
+
+    /// El marcador del encabezado: triangulo arriba o abajo.
+    pub fn sort_marker(&self, column: usize) -> Option<&'static str> {
+        self.sort.and_then(|(c, d)| (c == column).then_some(match d {
+            SortDir::Ascending => "▲",
+            SortDir::Descending => "▼",
+        }))
+    }
+}
+
+/// La celda column, o una cadena vacia si la fila es mas corta.
+fn cell(row: &[String], column: usize) -> &str {
+    row.get(column).map_or("", String::as_str)
+}
+
+/// Quita los acentos latinos mas habituales y baja a minusculas. Sin dependencias nuevas:
+/// cubre el espanol y las vocales acentuadas del Latin-1.
+fn fold(s: &str) -> String {
+    s.chars()
+        .map(|c| match c {
+            'á' | 'à' | 'ä' | 'â' | 'ã' | 'å' | 'Á' | 'À' | 'Ä' | 'Â' | 'Ã' | 'Å' => 'a',
+            'ç' | 'Ç' => 'c',
+            'é' | 'è' | 'ë' | 'ê' | 'É' | 'È' | 'Ë' | 'Ê' => 'e',
+            'í' | 'ì' | 'ï' | 'î' | 'Í' | 'Ì' | 'Ï' | 'Î' => 'i',
+            'ñ' | 'Ñ' => 'n',
+            'ó' | 'ò' | 'ö' | 'ô' | 'õ' | 'Ó' | 'Ò' | 'Ö' | 'Ô' | 'Õ' => 'o',
+            'ú' | 'ù' | 'ü' | 'û' | 'Ú' | 'Ù' | 'Ü' | 'Û' => 'u',
+            'ý' | 'ÿ' | 'Ý' => 'y',
+            c if c.is_ascii_uppercase() => c.to_ascii_lowercase(),
+            c => c,
+        })
+        .collect()
 }
 
 /// A compact table's row height ([Table::compact]).
@@ -538,6 +622,10 @@ pub struct Table<S> {
     style: Option<TableStyle>,
     name: Option<String>,
     disabled: bool,
+    /// Aditivo: cuando se pide, todas las columnas pasan a ordenarse (o ninguna).
+    sort_all: Option<bool>,
+    /// Marcador del encabezado, copiado de la vista que lo pide.
+    indicator: Option<(usize, SortDir)>,
 }
 
 impl<S: 'static> Table<S> {
@@ -565,6 +653,8 @@ impl<S: 'static> Table<S> {
             style: None,
             name: None,
             disabled: false,
+            sort_all: None,
+            indicator: None,
         }
     }
     pub fn column(mut self, c: TableColumn) -> Self {
@@ -630,6 +720,18 @@ impl<S: 'static> Table<S> {
         self.disabled = disabled;
         self
     }
+    /// Hace que todas las columnas respondan al clic en el encabezado. Con false las deja
+    /// fijas. Sin llamar este metodo, cada columna conserva su propia opcion sortable.
+    pub fn sortable(mut self, on: bool) -> Self {
+        self.sort_all = Some(on);
+        self
+    }
+    /// Pinta el marcador de orden de `view` en el encabezado de su columna. Solo anade un
+    /// elemento cuando hay orden; sin esta llamada el encabezado se dibuja como siempre.
+    pub fn indicators(mut self, view: &TableViewState) -> Self {
+        self.indicator = view.sort;
+        self
+    }
 
     /// The table, filling the height its parent gives it.
     pub fn build(self, s: &S, k: &Kit) -> El {
@@ -649,6 +751,8 @@ impl<S: 'static> Table<S> {
             style,
             name,
             disabled,
+            sort_all,
+            indicator,
         } = self;
         let interactive = !disabled;
         let mut style = style.unwrap_or_else(|| TableStyle::from_kit(k));
@@ -659,12 +763,17 @@ impl<S: 'static> Table<S> {
         }
         let state = get(s);
         let count = len(s);
+        let columns: Vec<TableColumn> = match sort_all {
+            Some(on) => columns.into_iter().map(|mut c| { c.sortable = on; c }).collect(),
+            None => columns,
+        };
         let columns = Rc::new(columns);
         let sizes: Rc<Vec<Width>> = Rc::new(
             columns.iter().map(|c| state.column_width(&c.id).map_or(c.width, |w| Width::Fixed(c.clamp(w)))).collect(),
         );
 
-        let header = header_row(k, state, &columns, &sizes, &style, on_sort.clone(), get, get_mut, interactive);
+        let header =
+            header_row(k, state, &columns, &sizes, &style, on_sort.clone(), get, get_mut, interactive, indicator);
 
         let cols = columns.clone();
         let sz = sizes.clone();
@@ -871,6 +980,7 @@ fn header_row<S: 'static>(
     get: fn(&S) -> &TableState,
     get_mut: fn(&mut S) -> &mut TableState,
     interactive: bool,
+    indicator: Option<(usize, SortDir)>,
 ) -> El {
     let _ = get;
     let mut h = row()
@@ -894,6 +1004,14 @@ fn header_row<S: 'static>(
         if let Some(d) = sorted {
             let glyph = if d == SortDir::Ascending { k.glyph.chevron_up } else { k.glyph.chevron_down };
             inner = inner.child(icon(glyph, 14.0).key("sort").color(style.text));
+        }
+        // Solo con indicators: el marcador de la vista va tras el titulo, sin tocar el arbol
+        // del encabezado de quien no pide este aditivo.
+        if let Some((column, dir)) = indicator
+            && column == j
+        {
+            let marker = if dir == SortDir::Ascending { "▲" } else { "▼" };
+            inner = inner.child(text(marker).key("indicator").font(style.header_font).color(style.text));
         }
         let mut cell = justify(
             sized(
@@ -987,6 +1105,98 @@ fn resize_handle<S: 'static>(c: TableColumn, get_mut: fn(&mut S) -> &mut TableSt
 mod tests {
     use super::*;
 
+
+    #[test]
+    fn table_view_filters_without_accents_and_sorts_text_and_numbers() {
+        let rows: Vec<Vec<String>> = ["Álvarez", "Benítez", "Cruz", "Díaz", "Egea", "Franco", "Gómez", "Herrera", "Ibáñez", "Juárez"]
+            .iter().enumerate().map(|(i, n)| vec![(*n).into(), (10 - i).to_string()]).collect();
+        let mut view = TableViewState::new();
+        view.query = "crúz".into();
+        // La busqueda ignora acentos y mayusculas.
+        assert_eq!(view.visible(&rows), vec![2]);
+        view.query = "diaz".into();
+        assert_eq!(view.visible(&rows), vec![3]);
+        view.query.clear();
+        view.toggle_sort(0);
+        assert_eq!(view.sort_marker(0), Some("▲"));
+        assert_eq!(view.visible(&rows).first().copied(), Some(0));
+        view.toggle_sort(0);
+        assert_eq!(view.sort_marker(0), Some("▼"));
+        assert_eq!(view.visible(&rows).first().copied(), Some(9));
+        view.toggle_sort(1);
+        assert_eq!(view.sort_marker(1), Some("▲"));
+        assert_eq!(view.sort_marker(0), None);
+        // Numerico: 1 antes que 10, no alfabetico.
+        assert_eq!(view.visible(&rows).first().copied(), Some(9));
+        view.toggle_sort(1);
+        assert_eq!(view.visible(&rows).first().copied(), Some(0));
+    }
+
+    #[test]
+    fn sorting_is_stable_for_repeated_values() {
+        let rows: Vec<Vec<String>> = vec![
+            vec!["b".into(), "1".into()],
+            vec!["a".into(), "1".into()],
+            vec!["c".into(), "1".into()],
+        ];
+        let mut view = TableViewState::new();
+        view.toggle_sort(1);
+        assert_eq!(view.visible(&rows), vec![0, 1, 2], "el desempate conserva el orden original");
+        view.toggle_sort(1);
+        assert_eq!(view.visible(&rows), vec![0, 1, 2], "invertir no reordena los repetidos");
+    }
+
+    struct ViewRows {
+        rows: Vec<Vec<String>>,
+        table: TableState,
+    }
+
+    fn view_table(s: &ViewRows, _: &mut rune::Cx<ViewRows>) -> El {
+        Table::new(
+            |s: &ViewRows| &s.table,
+            |s: &mut ViewRows| &mut s.table,
+            |s: &ViewRows| s.rows.len(),
+            |_: &ViewRows, i| Cow::Owned(i.to_string()),
+        )
+        .column(TableColumn::new("name", "Name"))
+        .cell(|s: &ViewRows, i, _| Cell::text(s.rows[i][0].clone()))
+        .build(s, &Kit::neutral(false))
+        .size(300.0, 200.0)
+    }
+
+    fn view_with_empty_indicators(s: &ViewRows, _: &mut rune::Cx<ViewRows>) -> El {
+        // El mismo arbol, con el aditivo pedido pero sin orden que pintar.
+        let view = TableViewState::new();
+        Table::new(
+            |s: &ViewRows| &s.table,
+            |s: &mut ViewRows| &mut s.table,
+            |s: &ViewRows| s.rows.len(),
+            |_: &ViewRows, i| Cow::Owned(i.to_string()),
+        )
+        .column(TableColumn::new("name", "Name"))
+        .cell(|s: &ViewRows, i, _| Cell::text(s.rows[i][0].clone()))
+        .indicators(&view)
+        .build(s, &Kit::neutral(false))
+        .size(300.0, 200.0)
+    }
+
+    fn header_snapshot(view: fn(&ViewRows, &mut rune::Cx<ViewRows>) -> El) -> String {
+        let app = ViewRows { rows: vec![vec!["a".into()]], table: TableState::new() };
+        let mut rt = rune::Runtime::new(app, view, (300.0, 200.0), rune::Env::new(false, 1.0));
+        rt.frame(0.0);
+        rt.frame(1.0 / 60.0);
+        let header: Vec<_> = rt.elements().into_iter().filter(|e| e.path.starts_with("table/header")).collect();
+        format!("{header:?}")
+    }
+
+    #[test]
+    fn indicators_without_a_sort_leave_the_header_untouched() {
+        assert_eq!(
+            header_snapshot(view_table),
+            header_snapshot(view_with_empty_indicators),
+            "sin orden que mostrar, el encabezado es exactamente el de antes"
+        );
+    }
     #[test]
     fn a_column_clamps_to_its_bounds() {
         let c = TableColumn::new("a", "A").min(60.0).max(200.0);

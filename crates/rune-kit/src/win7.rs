@@ -156,7 +156,7 @@ const SURFACE_TARGET: f32 = 4.6;
 /// colourful compliant accent is the lightness that just clears every target: the highest one
 /// for white ink (light mode) and the lowest one for the kit's dark ink (dark mode). Forty
 /// halvings land well under one 8-bit step; the tests measure the result, not the assumption.
-fn accent_for(ink: Color, page: Color, paper: Color, hue: f32, chroma: f32, dark: bool) -> Color {
+pub(crate) fn accent_for(ink: Color, page: Color, paper: Color, hue: f32, chroma: f32, dark: bool) -> Color {
     let target = if dark { DARK_INK_TARGET } else { LIGHT_INK_TARGET };
     let clears = |l: f32| {
         let c = oklch(l, chroma, hue);

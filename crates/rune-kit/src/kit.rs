@@ -275,6 +275,9 @@ pub struct Kit {
     pub ty: Type,
     pub radius: Radius,
     pub motion: Motion,
+    /// Paints the top highlight and the depth complement on filled surfaces (buttons, keys,
+    /// raised knobs). A kit for a flat, modern look sets it off; the Windows 7 kit keeps it.
+    pub sheen: bool,
     /// The surface translucent colours are solved over when the window blends in linear light
     /// (`App::srgb_blend(false)`), so they look as they would blended in sRGB. None leaves
     /// colours as they are in both modes.

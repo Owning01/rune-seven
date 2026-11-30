@@ -127,12 +127,16 @@ impl WindowTitlebar {
         // bar height, no gaps.
         let bw = if self.compact { COMPACT_BUTTON } else { 40.0 };
 
-        let mut title = row()
-            .key("win-title")
-            .gap(6.0)
-            .center()
-            .child(text(self.title.clone()).font(k.ty.ui_medium).color(k.c.text_base).a11y_hidden());
-        if let Some(badge) = self.badge {
+        // A flat kit reads as a 2026 window: the title sits at the start of the bar, in line
+        // with the content below, and a version chip beside it would compete with the name. The
+        // lifted kit keeps the centred caption a Windows 7 window draws.
+        let flat = !k.sheen;
+        let mut title = row().key("win-title").gap(6.0);
+        if !flat {
+            title = title.center();
+        }
+        title = title.child(text(self.title.clone()).font(k.ty.ui_medium).color(k.c.text_base).a11y_hidden());
+        if let Some(badge) = self.badge.filter(|_| !flat) {
             title = title.child(Badge::new(badge).build(k).key("win-badge"));
         }
         if let Some(subtitle) = self.subtitle {
@@ -150,7 +154,7 @@ impl WindowTitlebar {
             .pl(12.0)
             .gap(8.0)
             .center()
-            .fill(k.c.bg_base)
+            .fill(if flat { k.c.page } else { k.c.bg_base })
             .border_gradient(1.0, Color::TRANSPARENT, k.c.border_muted)
             .window_drag();
 

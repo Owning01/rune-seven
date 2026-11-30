@@ -488,17 +488,24 @@ pub struct TableStyle {
 impl TableStyle {
     pub fn from_kit(k: &Kit) -> TableStyle {
         let c = &k.c;
+        // A flat kit breathes: taller rows, a little more cell padding and the body face
+        // instead of the small one. The lifted kit keeps the dense 96 DPI grid it was
+        // calibrated for.
+        let dense = k.sheen;
         TableStyle {
-            row_height: 28.0,
-            header_height: 30.0,
-            cell_pad: 10.0,
-            font: k.ty.text_small,
+            row_height: if dense { 28.0 } else { 34.0 },
+            header_height: if dense { 30.0 } else { 34.0 },
+            cell_pad: if dense { 10.0 } else { 12.0 },
+            font: if dense { k.ty.text_small } else { k.ty.ui },
             mono: k.ty.mono.features("'tnum' 1"),
-            header_font: k.ty.text_small_medium,
+            header_font: if dense { k.ty.text_small_medium } else { k.ty.ui_medium },
             text: c.text_base,
             muted: c.text_muted,
             header_text: c.text_muted,
-            rule: c.border_weak,
+            // A rule between columns is decoration, not a control outline: it takes the quiet
+            // separator token, so a kit whose `border_weak` clears 3:1 for checkboxes does not
+            // paint a spreadsheet grid with it.
+            rule: c.border_muted,
             selected: k.alpha(c.text_accent, if k.dark { 0.24 } else { 0.2 }),
             stripe: k.alpha(c.text_base, if k.dark { 0.055 } else { 0.04 }),
         }

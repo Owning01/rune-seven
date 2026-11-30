@@ -122,6 +122,7 @@ impl Kit {
                 overlay: tok::motion::SNAPPY,
                 disclosure: tok::motion::DEFAULT,
             },
+            sheen: true,
             blend_over: None,
             ring: None,
             invalid_text: false,

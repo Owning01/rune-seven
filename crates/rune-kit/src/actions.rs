@@ -80,7 +80,7 @@ fn skin(k: &Kit, v: ButtonVariant) -> Skin {
         // same sheen, elevation and overlays a Submit button takes.
         ButtonVariant::Accent => Skin {
             fill: c.bg_accent,
-            sheen: Some([k.light_on(0.2, c.bg_accent), k.light(0.0)]),
+            sheen: k.sheen.then(|| [k.light_on(0.2, c.bg_accent), k.light(0.0)]),
             shadows: e.button_contrast.clone(),
             border: None,
             hover: k.on(c.contrast_hover, c.bg_accent),
@@ -102,7 +102,7 @@ fn skin(k: &Kit, v: ButtonVariant) -> Skin {
             } else {
                 Skin {
                     fill: c.danger.bg,
-                    sheen: Some([k.light_on(0.2, c.danger.bg), k.light(0.0)]),
+                    sheen: k.sheen.then(|| [k.light_on(0.2, c.danger.bg), k.light(0.0)]),
                     shadows: e.button_neutral.clone(),
                     border: None,
                     hover: k.on(c.contrast_hover, c.danger.bg),
@@ -117,7 +117,7 @@ fn skin(k: &Kit, v: ButtonVariant) -> Skin {
         ButtonVariant::Outline => Skin { border: Some((1.0, c.border_muted)), ..ghost(c.text_base, c.text_base) },
         ButtonVariant::Contrast => Skin {
             fill: c.bg_contrast,
-            sheen: Some([k.light_on(0.2, c.bg_contrast), k.light(0.0)]),
+            sheen: k.sheen.then(|| [k.light_on(0.2, c.bg_contrast), k.light(0.0)]),
             shadows: e.button_contrast.clone(),
             border: None,
             hover: k.on(c.contrast_hover, c.bg_contrast),
@@ -128,7 +128,7 @@ fn skin(k: &Kit, v: ButtonVariant) -> Skin {
         },
         ButtonVariant::Submit => Skin {
             fill: c.bg_icon_button_contrast,
-            sheen: Some([k.on(c.submit_highlight, c.bg_icon_button_contrast), k.light(0.0)]),
+            sheen: k.sheen.then(|| [k.on(c.submit_highlight, c.bg_icon_button_contrast), k.light(0.0)]),
             shadows: e.button_contrast.clone(),
             border: None,
             hover: k.on(c.submit_hover, c.bg_icon_button_contrast),

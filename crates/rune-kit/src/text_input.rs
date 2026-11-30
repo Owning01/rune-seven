@@ -75,7 +75,14 @@ fn shell(k: &Kit, e: El, sheen: [f32; 2], state: State, invalid: bool, focused: 
         // element actually holds focus and the ring would not paint.
         e = e.focus_ring_within(2.0, 1.0, c.border_focus).outline(1.0, 0.0, c.border_focus);
     } else {
+        // A kit that lifts field boxes defines them with their elevation. A flat kit paints no
+        // ring and no shadow, so a card-coloured field would have no edge at all: there the
+        // one point rule takes the place of the elevation.
+        let flat = !k.sheen;
         e = shadows(k, e, &k.elevation.button_neutral);
+        if flat {
+            e = e.border(1.0, c.border_weak);
+        }
         if state == State::Rest {
             e = e.hover(c.hover);
         }

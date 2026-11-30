@@ -29,11 +29,21 @@ impl BadgeTone {
     /// The fill, ink and hairline of the chip, all opaque in a light or dark theme.
     fn colors(self, k: &Kit) -> (Color, Color, Option<Color>) {
         let c = &k.c;
+        // A flat kit reads a role as a tint: a solid accent or danger chip shouts louder than
+        // the row it labels, and sits beside the tinted success and warning chips as if it
+        // were a different kind of thing. A kit that lifts its controls keeps the filled pair.
+        let flat = !k.sheen;
+        let tint = |fill: Color| crate::over(k.alpha(fill, 0.12), c.bg_base);
+        // On a tint, a mid-tone ink loses the contrast a white surface gave it: a flat dark kit
+        // reads the role's ink a step toward white.
+        let ink = |fill: Color| if flat && k.dark { k.light_on(0.45, fill) } else { fill };
         match self {
             BadgeTone::Neutral => (c.layer_02, c.text_muted, Some(c.border_base)),
+            BadgeTone::Accent if flat => (tint(c.bg_accent), ink(c.bg_accent), None),
             BadgeTone::Accent => (c.bg_accent, c.text_contrast, None),
             BadgeTone::Success => (c.success.bg, c.success.fg, Some(c.success.border)),
             BadgeTone::Warning => (c.warning.bg, c.warning.fg, Some(c.warning.border)),
+            BadgeTone::Danger if flat => (tint(c.danger.bg), ink(c.danger.bg), None),
             BadgeTone::Danger => (c.danger.bg, c.danger.fg, Some(c.danger.border)),
         }
     }
@@ -431,5 +441,32 @@ mod tests {
         assert_eq!(cap.fill, k.c.bg_button_neutral);
         assert_eq!(cap.fill.a, 1.0);
         assert_eq!(at("status-disc").unwrap_or_else(|| panic!("no disc")).fill, k.c.icon_faint);
+    }
+
+    /// WCAG contrast of two opaque colours.
+    fn ratio(a: Color, b: Color) -> f32 {
+        let (x, y) = (a.luminance(), b.luminance());
+        (x.max(y) + 0.05) / (x.min(y) + 0.05)
+    }
+
+    #[test]
+    fn los_chips_modernos_son_tintes_y_se_leen() {
+        let tones = [BadgeTone::Accent, BadgeTone::Success, BadgeTone::Warning, BadgeTone::Danger];
+        for dark in [false, true] {
+            let k = Kit::modern(dark);
+            for tone in tones {
+                let (fill, ink, _) = tone.colors(&k);
+                let r = ratio(fill, ink);
+                assert!(r >= 4.5, "{tone:?} dark={dark}: the chip ink is {r:.2}:1");
+                assert_eq!(fill.a, 1.0, "{tone:?} dark={dark}: the tint stays opaque");
+            }
+            // The two roles that are solid in the palette read as tints in a flat kit.
+            assert_ne!(BadgeTone::Accent.colors(&k).0, k.c.bg_accent, "dark={dark}: accent is a tint");
+            assert_ne!(BadgeTone::Danger.colors(&k).0, k.c.danger.bg, "dark={dark}: danger is a tint");
+        }
+        // The lifted kit keeps the filled pair it has always painted.
+        let w = Kit::win7(false);
+        assert_eq!(BadgeTone::Accent.colors(&w).0, w.c.bg_accent);
+        assert_eq!(BadgeTone::Danger.colors(&w).1, w.c.danger.fg);
     }
 }

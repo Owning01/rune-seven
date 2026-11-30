@@ -43,6 +43,7 @@ pub mod markdown;
 mod menu;
 #[cfg(feature = "mermaid")]
 pub mod mermaid;
+mod modern;
 mod neutral;
 #[cfg(feature = "markdown")]
 pub mod notes;

@@ -219,6 +219,8 @@ fn build(dark: bool) -> Kit {
             overlay: rune::Spring::new(0.24, 0.0),
             disclosure: rune::Spring::new(0.3, 0.0),
         },
+        // The theme predates the flag: keep the sheen it has always painted.
+        sheen: true,
         blend_over: Some(blend),
         ring: None,
         invalid_text: true,

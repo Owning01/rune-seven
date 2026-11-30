@@ -19,7 +19,11 @@ members = [
     "examples/kit-gallery",
     "examples/win7-pos",
     "examples/win7-verify",
+    "examples/preview-chart",
+    "examples/preview-crud",
     "examples/preview-date",
+    "examples/preview-hc",
+    "examples/preview-palette",
 ]
 
 [workspace.package]

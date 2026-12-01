@@ -7,6 +7,9 @@
 //! - Teclado: `+`/`-` mueven el contador, `1`..`3` cambian el filtro, `Ctrl+D` el tema.
 //! - `--snap salida.png` renderiza sin ventana ni GPU (modo agentes y CI).
 //!
+//! Los presets se eligen por nombre con `new-win7-app.ps1 -Preset <nombre>`;
+//! el scaffold copia `presets/<nombre>.rs` sobre este `main.rs`.
+//!
 //! Ciclo completo desde la raíz del repo:
 //! ```text
 //! .\scripts\new-win7-app.ps1 -Name mi-app-win7

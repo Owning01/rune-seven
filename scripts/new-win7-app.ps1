@@ -13,13 +13,18 @@ path de Cargo y el target-dir apuntando a este repositorio.
   settings   panel de configuracion: categorias en sidebar, switches, radios y tema.
   crm        contactos con embudo por etapa, busqueda, detalle y notas.
   restaurant salon de un restaurante: 12 mesas en grilla, pedido por mesa, cocina y caja.
+  inventory  stock de un depósito: KPIs, filtro por texto y por mínimo, reposición.
+  appointments turnos de un consultorio: grilla horaria, siguiente paciente y KPIs.
+  workshop   órdenes de reparación de un taller: ciclo de estados y KPIs.
+  billing    facturación simple: comprobantes, emisión, cobro y totales en centavos.
+  agenda     contactos y llamados: lista, detalle y Llamar hoy.
 
 -Lean deja las fuentes del sistema (Segoe UI/Tahoma) en vez de las embebidas: el exe
 pesa mas de 1 MB menos.
 -Accent elige el Win7Accent del kit (7 esquemas) y el color del icono incrustado.
 -Style modern|win7 elige el look del kit: modern (default, estetica 2026) o win7 (fidelidad Windows 7).
 
-Los seis presets compilan y pasan cargo test tal como se generan.
+Los once presets compilan y pasan cargo test tal como se generan.
 
 .EXAMPLE
 .\scripts\new-win7-app.ps1 -Name mi-app-win7
@@ -36,7 +41,7 @@ param(
     [ValidatePattern('^[A-Za-z0-9][A-Za-z0-9_-]*$')]
     [string]$Name,
 
-    [ValidateSet('starter', 'dashboard', 'crud', 'settings', 'crm', 'restaurant')]
+    [ValidateSet('starter', 'dashboard', 'crud', 'settings', 'crm', 'restaurant', 'inventory', 'appointments', 'workshop', 'billing', 'agenda')]
     [string]$Preset = 'starter',
 
     [switch]$Lean,

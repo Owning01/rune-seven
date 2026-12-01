@@ -52,7 +52,7 @@ impl Default for State {
             tabla: TableState::new().key("stock-table"),
             items: vec![
                 Producto { codigo: "FER-001", nombre: "Martillo de acero 16 oz", categoria: "Herramientas", stock: 42, minimo: 12, costo: 185000 },
-                Producto { codigo: "FER-002", nombre: "Destornillador filips Nº 2", categoria: "Herramientas", stock: 8, minimo: 15, costo: 69000 },
+                Producto { codigo: "FER-002", nombre: "Destornillador Phillips Nº 2", categoria: "Herramientas", stock: 8, minimo: 15, costo: 69000 },
                 Producto { codigo: "FER-003", nombre: "Cinta de enmascarar 48 mm", categoria: "Consumibles", stock: 64, minimo: 20, costo: 42000 },
                 Producto { codigo: "FER-004", nombre: "Taladro percutor 650 W", categoria: "Herramientas", stock: 6, minimo: 8, costo: 2490000 },
                 Producto { codigo: "FER-005", nombre: "Tornillo M6 x 30 (caja 100)", categoria: "Ferretería", stock: 18, minimo: 25, costo: 124000 },
@@ -67,6 +67,38 @@ impl Default for State {
     }
 }
 impl State {
+    /// Escribe todo el stock a un CSV con BOM en Documentos, para que Excel abra los
+    /// acentos. Los importes van con la coma decimal argentina que ya usa la app.
+    fn exportar_csv(&mut self) {
+        let mut rows = vec![vec![
+            "Código".to_owned(),
+            "Producto".to_owned(),
+            "Categoría".to_owned(),
+            "Stock".to_owned(),
+            "Mínimo".to_owned(),
+            "Costo unit.".to_owned(),
+            "Valor".to_owned(),
+        ]];
+        for p in &self.items {
+            rows.push(vec![
+                p.codigo.to_owned(),
+                p.nombre.to_owned(),
+                p.categoria.to_owned(),
+                p.stock.to_string(),
+                p.minimo.to_string(),
+                rune_kit::csv::to_money(p.costo),
+                rune_kit::csv::to_money(p.valor()),
+            ]);
+        }
+        let home = std::env::var("USERPROFILE").unwrap_or_default();
+        let dir = if home.is_empty() { String::from(".") } else { format!("{home}\\Documents") };
+        let path = format!("{dir}\\stock-deposito.csv");
+        self.aviso = match std::fs::write(&path, rune_kit::csv::encode_with_bom(&rows)) {
+            Ok(()) => format!("Exportado a {path}"),
+            Err(e) => format!("No se pudo exportar: {e}"),
+        };
+    }
+
     /// Índices visibles, en el orden original del depósito.
     fn visibles(&self) -> Vec<usize> {
         let q = self.query.text.to_lowercase();
@@ -165,12 +197,10 @@ fn view(s: &State, _cx: &mut Cx<State>) -> El {
         .on_press(|st: &mut State| st.reponer())
         .build(&k)
         .key("replenish");
-    // TODO: cuando exista rune_kit::csv::encode, escribir aquí las filas filtradas.
-    // Hoy crates/rune-kit/src/csv.rs solo declara el módulo: no hay API de exportación.
     let exportar = Button::new("Exportar CSV")
         .control_size(ControlSize::Small)
         .variant(ButtonVariant::Neutral)
-        .on_press(|st: &mut State| st.aviso = "Exportación CSV pendiente de API".to_owned())
+        .on_press(|st: &mut State| st.exportar_csv())
         .build(&k)
         .key("export");
     let color_bajo = c.warning.icon;

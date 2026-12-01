@@ -22,7 +22,6 @@ members = [
     "examples/preview-chart",
     "examples/preview-crud",
     "examples/preview-date",
-    "examples/preview-hc",
     "examples/preview-palette",
 ]
 

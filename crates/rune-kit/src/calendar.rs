@@ -91,6 +91,9 @@ pub struct Calendar {
     pick: Option<PickFactory>,
     keys: Vec<KeyFactory>,
     months: Vec<MonthFactory>,
+    /// Si el calendario pinta su propia superficie. Falso cuando ya vive dentro de un
+    /// popover o una tarjeta: dos bordes anidados se leen como un error de dibujo.
+    framed: bool,
 }
 
 impl Calendar {
@@ -109,6 +112,7 @@ impl Calendar {
             pick: None,
             keys: Vec::new(),
             months: Vec::new(),
+            framed: true,
         };
         cal.focus = state
             .selected
@@ -116,6 +120,13 @@ impl Calendar {
             .or_else(|| Some(state.today).filter(|d| same_month(*d, state.visible)))
             .unwrap_or(Date::new(state.visible.year, state.visible.month, 1).unwrap_or(state.visible));
         cal
+    }
+
+    /// Deja de pintar la superficie propia. Lo usa DatePicker, que ya vive dentro de un
+    /// popover; un calendario suelto la conserva.
+    pub fn framed(mut self, on: bool) -> Calendar {
+        self.framed = on;
+        self
     }
 
     /// Cambia los campos visibles sin tocar los manejadores ya registrados.
@@ -256,7 +267,7 @@ impl Calendar {
             .collect()
     }
 
-    fn content(&self, k: &Kit, ctx: KeyCtx) -> El {
+    fn content(&self, k: &Kit, ctx: KeyCtx, framed: bool) -> El {
         let c = &k.c;
         let mut prev = row()
             .key("cal-prev")
@@ -405,25 +416,38 @@ impl Calendar {
             }
             grid = grid.child(line);
         }
-        col()
+        let mut content = col()
             .key("cal-content")
             .w(320.0)
             .h(300.0)
             .padding(10.0)
             .gap(6.0)
-            .fill(c.layer_01)
-            .radius(k.radius.md)
-            .border(1.0, c.border_base)
-            .child(header)
-            .child(weekdays)
-            .child(grid)
+            .radius(k.radius.md);
+        if framed {
+            // Un kit esculpido se lee por el borde; uno plano, por la superficie.
+            content = content.fill(if k.sheen { c.layer_01 } else { c.bg_base });
+            if k.sheen {
+                content = content.border(1.0, c.border_base);
+            }
+        }
+        content.child(header).child(weekdays).child(grid)
     }
 
     /// Arma el arbol. Los manejadores de teclado se anidan sobre el contenido: cada uno
     /// consume solo las teclas que le tocan y deja pasar las demas.
     pub fn build(&self, k: &Kit) -> El {
+        self.build_with(k, self.framed)
+    }
+
+    /// Igual que build, sin superficie propia: para cuando el calendario ya esta dentro
+    /// de un popover o una tarjeta.
+    pub fn build_unframed(&self, k: &Kit) -> El {
+        self.build_with(k, false)
+    }
+
+    fn build_with(&self, k: &Kit, framed: bool) -> El {
         let ctx = KeyCtx { focus: self.focus, min: self.min, max: self.max };
-        let mut view = self.content(k, ctx);
+        let mut view = self.content(k, ctx, framed);
         for (i, factory) in self.keys.iter().enumerate() {
             view = factory(ctx)(el().key(format!("cal-keys-{i}")).child(view));
         }
@@ -594,7 +618,7 @@ impl DatePicker {
             .items_start()
             .child(field);
         if self.open {
-            let surface = popover::raised(k, self.calendar.build(k).padding(4.0), k.radius.md)
+            let surface = popover::raised(k, self.calendar.build_unframed(k).padding(4.0), k.radius.md)
                 .key(format!("{}-popover", self.key))
                 .opacity_motion(k.motion.control);
             root = root.child(surface);

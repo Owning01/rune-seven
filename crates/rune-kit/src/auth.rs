@@ -20,6 +20,10 @@ use std::time::Instant;
 
 const LOCK_ATTEMPTS: u32 = 5;
 const LOCK_SECONDS: u64 = 30;
+
+/// Tope de usuarios vigilados en la tabla de intentos. Sin tope, una app abierta toda la
+/// jornada crece con cada nombre inventado que alguien pruebe.
+const MAX_TRACKED: usize = 1024;
 const STRETCH_ROUNDS: u32 = 20_000;
 const DOMAIN: &[u8] = b"rune-auth-pin-v1";
 
@@ -155,22 +159,41 @@ impl Auth {
     }
 
     /// Verifica PIN, aplica el bloqueo y abre la sesion. Devuelve el rol.
+    ///
+    /// Un nombre que no existe cuesta lo mismo que un PIN equivocado y cuenta como intento.
+    /// Antes respondia al instante y sin contar: el tiempo y la cantidad de pruebas decian
+    /// que usuarios existen.
     pub fn login(&mut self, name: &str, pin: &str) -> Result<Role, AuthError> {
         let now = (self.clock)();
-        let Some(user) = self.users.iter().find(|u| u.name == name) else {
-            return Err(AuthError::UnknownUser);
-        };
-        if !user.active {
-            return Err(AuthError::Disabled);
-        }
         if let Some(left) = self.remaining(name, now) {
             return Err(AuthError::Locked { seconds_left: left });
         }
-        let stored = user.pin_hash.clone();
+        let found =
+            self.users.iter().find(|u| u.name == name).map(|u| (u.pin_hash.clone(), u.role, u.active));
+        let Some((stored, role, active)) = found else {
+            dummy_verify(pin);
+            self.record_failure(name, now);
+            return Err(AuthError::UnknownUser);
+        };
+        if !active {
+            return Err(AuthError::Disabled);
+        }
         if verify_pin(pin, &stored) {
             self.attempts.remove(name);
             self.current = Some(name.to_owned());
-            return Ok(user.role);
+            return Ok(role);
+        }
+        self.record_failure(name, now);
+        Err(AuthError::WrongPin)
+    }
+
+    /// Cuenta un intento fallido y aplica el bloqueo.
+    fn record_failure(&mut self, name: &str, now: u64) {
+        if self.attempts.len() >= MAX_TRACKED && !self.attempts.contains_key(name) {
+            self.attempts.retain(|_, attempt| attempt.locked_until > now || attempt.failed > 0);
+            if self.attempts.len() >= MAX_TRACKED {
+                self.attempts.clear();
+            }
         }
         let attempt = self.attempts.entry(name.to_owned()).or_default();
         if attempt.locked_until != 0 && attempt.locked_until <= now {
@@ -182,7 +205,6 @@ impl Auth {
             attempt.locked_until = now + LOCK_SECONDS;
             attempt.failed = 0;
         }
-        Err(AuthError::WrongPin)
     }
 
     /// Usuario con sesion abierta, o None si no hay.
@@ -197,22 +219,28 @@ impl Auth {
     }
 
     /// Cambia el PIN con el anterior como prueba. Sal nueva, digest nuevo.
+    ///
+    /// Un PIN anterior equivocado cuenta como intento fallido: sin eso, esta pantalla era un
+    /// oraculo para probar PINes sin bloqueo.
     pub fn set_pin(&mut self, name: &str, old: &str, new: &str) -> Result<(), AuthError> {
         check_pin(new)?;
         let now = (self.clock)();
         if let Some(left) = self.remaining(name, now) {
             return Err(AuthError::Locked { seconds_left: left });
         }
-        let Some(user) = self.users.iter_mut().find(|u| u.name == name) else {
-            return Err(AuthError::UnknownUser);
+        let stored = match self.users.iter().find(|u| u.name == name) {
+            Some(user) if !user.active => return Err(AuthError::Disabled),
+            Some(user) => user.pin_hash.clone(),
+            None => return Err(AuthError::UnknownUser),
         };
-        if !user.active {
-            return Err(AuthError::Disabled);
-        }
-        if !verify_pin(old, &user.pin_hash) {
+        if !verify_pin(old, &stored) {
+            self.record_failure(name, now);
             return Err(AuthError::WrongPin);
         }
-        user.pin_hash = hash_pin(new, &new_salt(name));
+        self.attempts.remove(name);
+        if let Some(user) = self.users.iter_mut().find(|u| u.name == name) {
+            user.pin_hash = hash_pin(new, &new_salt(name));
+        }
         Ok(())
     }
 
@@ -243,7 +271,8 @@ impl Auth {
     }
 
     /// Lee el formato de to_lines. Las lineas mal formadas se ignoran.
-    /// Intentos y sesion no se restauran: arrancar siempre es sesion cerrada.
+    /// Intentos y sesion no salen de aca: la sesion arranca cerrada y los bloqueos se
+    /// restauran aparte con restore_lockouts.
     pub fn from_lines(lines: &str) -> Auth {
         let mut auth = Auth::with_clock(system_seconds);
         for line in lines.lines() {
@@ -271,6 +300,52 @@ impl Auth {
         auth
     }
 
+    /// Escribe bloqueos y fallos para que sobrevivan al cierre. La sesion NO se guarda.
+    ///
+    /// El vencimiento va en segundos de reloj de pared para poder reconstruirlo en otro
+    /// proceso; el bloqueo en curso usa el reloj monotono. Quien tenga acceso al equipo puede
+    /// borrar el archivo: esto sube el costo de reiniciar la app para recuperar cinco
+    /// intentos, no lo vuelve imposible.
+    pub fn lockouts_to_lines(&self) -> String {
+        let now_mono = (self.clock)();
+        let now_epoch = epoch_seconds();
+        let mut out = String::new();
+        for (name, attempt) in &self.attempts {
+            let deadline = if attempt.locked_until > now_mono {
+                now_epoch.saturating_add(attempt.locked_until - now_mono)
+            } else {
+                0
+            };
+            if deadline == 0 && attempt.failed == 0 {
+                continue;
+            }
+            out.push_str(&format!("{},{},{}\n", escape(name), deadline, attempt.failed));
+        }
+        out
+    }
+
+    /// Restaura lo que escribio lockouts_to_lines. Un vencimiento a mas de LOCK_SECONDS se
+    /// recorta: un cambio de hora del sistema no debe bloquear un PIN para siempre.
+    pub fn restore_lockouts(&mut self, lines: &str) {
+        let now_mono = (self.clock)();
+        let now_epoch = epoch_seconds();
+        for line in lines.lines() {
+            let Some(parts) = split_fields(line) else { continue };
+            if parts.len() != 3 {
+                continue;
+            }
+            let Some(name) = unescape(&parts[0]) else { continue };
+            let Ok(deadline) = parts[1].parse::<u64>() else { continue };
+            let Ok(failed) = parts[2].parse::<u32>() else { continue };
+            let left = deadline.saturating_sub(now_epoch).min(LOCK_SECONDS);
+            let locked_until = if left > 0 { now_mono.saturating_add(left) } else { 0 };
+            if locked_until == 0 && failed == 0 {
+                continue;
+            }
+            self.attempts.insert(name, Attempt { failed, locked_until });
+        }
+    }
+
     fn remaining(&self, name: &str, now: u64) -> Option<u32> {
         let attempt = self.attempts.get(name)?;
         let left = attempt.locked_until.saturating_sub(now);
@@ -280,6 +355,13 @@ impl Auth {
             Some(u32::try_from(left).unwrap_or(u32::MAX))
         }
     }
+}
+
+/// Segundos del reloj de pared. Solo se usa para guardar y restaurar bloqueos entre
+/// procesos; el bloqueo en curso usa el reloj monotono.
+#[allow(clippy::disallowed_methods)] // Guardar un bloqueo entre procesos necesita reloj de pared.
+fn epoch_seconds() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())
 }
 
 /// Segundos monotonicos desde que arranco el proceso. No depende del reloj de pared:
@@ -338,6 +420,14 @@ fn hash_pin(pin: &str, salt: &[u8; 8]) -> String {
     out.push('$');
     out.push_str(&hex(&digest));
     out
+}
+
+/// Verifica contra un hash fijo: el camino "usuario inexistente" cuesta lo mismo que un PIN
+/// equivocado, asi el tiempo de la respuesta no dice que nombres existen.
+fn dummy_verify(pin: &str) {
+    static DUMMY: OnceLock<String> = OnceLock::new();
+    let stored = DUMMY.get_or_init(|| hash_pin("0000", &[0u8; 8]));
+    let _ = verify_pin(pin, stored);
 }
 
 fn verify_pin(pin: &str, stored: &str) -> bool {
@@ -631,7 +721,64 @@ mod tests {
         }
     }
 
+        #[test]
+    fn nombre_inexistente_cuenta_como_intento() {
+        let clock = Box::leak(Box::new(AtomicU64::new(0)));
+        let mut auth = auth_at(clock);
+        auth.add("ana", "1234", Role::Cashier).unwrap();
+        for _ in 0..LOCK_ATTEMPTS {
+            assert_eq!(auth.login("fantasma", "9999"), Err(AuthError::UnknownUser));
+        }
+        assert_eq!(auth.lockout_remaining("fantasma"), Some(30));
+        assert_eq!(
+            auth.login("fantasma", "9999"),
+            Err(AuthError::Locked { seconds_left: 30 }),
+            "un nombre inventado no da intentos infinitos"
+        );
+    }
+
     #[test]
+    fn pin_viejo_malo_tambien_bloquea() {
+        let clock = Box::leak(Box::new(AtomicU64::new(0)));
+        let mut auth = auth_at(clock);
+        auth.add("ana", "1234", Role::Manager).unwrap();
+        for _ in 0..LOCK_ATTEMPTS {
+            assert_eq!(auth.set_pin("ana", "9999", "5678"), Err(AuthError::WrongPin));
+        }
+        assert_eq!(
+            auth.set_pin("ana", "1234", "5678"),
+            Err(AuthError::Locked { seconds_left: 30 }),
+            "la pantalla de cambio de PIN no puede probar sin bloqueo"
+        );
+    }
+
+    #[test]
+    fn bloqueos_sobreviven_al_cierre() {
+        let clock = Box::leak(Box::new(AtomicU64::new(100)));
+        let mut auth = auth_at(clock);
+        auth.add("caja", "1234", Role::Cashier).unwrap();
+        for _ in 0..LOCK_ATTEMPTS {
+            assert_eq!(auth.login("caja", "9999"), Err(AuthError::WrongPin));
+        }
+        let saved = auth.lockouts_to_lines();
+        assert!(saved.contains("caja"), "{saved:?}");
+
+        let mut reiniciada = auth_at(clock);
+        reiniciada.add("caja", "1234", Role::Cashier).unwrap();
+        assert_eq!(reiniciada.lockout_remaining("caja"), None, "sin restaurar no hay bloqueo");
+        reiniciada.restore_lockouts(&saved);
+        assert!(reiniciada.lockout_remaining("caja").is_some_and(|left| left > 0));
+        assert!(reiniciada.login("caja", "1234").is_err(), "el bloqueo restaurado frena el PIN correcto");
+    }
+
+    #[test]
+    fn lockouts_no_restauran_vencimientos_absurdos() {
+        let clock = Box::leak(Box::new(AtomicU64::new(0)));
+        let mut auth = auth_at(clock);
+        auth.restore_lockouts("caja,99999999999,0\n");
+        assert_eq!(auth.lockout_remaining("caja"), Some(LOCK_SECONDS as u32), "se recorta al tope");
+    }
+#[test]
     fn hash_tiene_sal_y_no_guarda_el_pin() {
         let salt_a = new_salt("ana");
         let salt_b = new_salt("ana");

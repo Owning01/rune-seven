@@ -97,10 +97,27 @@ impl CommandPaletteState {
     }
 
     /// Devuelve el id pendiente una vez y cierra la paleta. Sin resultados, \`None\`.
+    /// Deja la consulta limpia: al reabrir, la paleta no arranca con la búsqueda anterior
+    /// ni con una fila elegida que ya no corresponde.
     pub fn take(&mut self) -> Option<&'static str> {
         let id = self.pending.take();
         self.open = false;
+        self.query.clear();
+        self.selected = 0;
         id
+    }
+}
+
+/// Filas que muestra la paleta a la vez. La lista completa sigue accesible: la ventana
+/// se corre para que la fila elegida nunca quede fuera de la vista.
+const PALETTE_ROWS: usize = 8;
+
+/// Primera fila visible para que la elegida quede dentro de la ventana.
+fn window_start(selected: usize, total: usize) -> usize {
+    if total > PALETTE_ROWS {
+        (selected + 1).saturating_sub(PALETTE_ROWS).min(total - PALETTE_ROWS)
+    } else {
+        0
     }
 }
 
@@ -265,7 +282,10 @@ impl<'a> CommandPalette<'a> {
             return el().key("palette");
         }
         let shown = self.state.filtered(self.cmds);
-        let rows: Vec<_> = shown.iter().take(8).collect();
+        // La ventana se corre con la seleccion: con más de ocho coincidencias, tomar las
+        // primeras ocho dejaba elegir por teclado una fila que no se veía.
+        let start = window_start(self.state.selected, shown.len());
+        let rows: Vec<_> = shown.iter().skip(start).take(PALETTE_ROWS).collect();
 
         let mut edit = rune::TextEdit::new(self.state.query.clone());
         edit.focused = true;
@@ -297,13 +317,14 @@ impl<'a> CommandPalette<'a> {
 
         let mut list = col().key("palette-list").role("listbox").label("Comandos").w_full().gap(2.0);
         for (i, cmd) in rows.iter().enumerate() {
-            let chosen = i == self.state.selected;
+            let index = start + i;
+            let chosen = index == self.state.selected;
             let mut item = row()
-                .key(format!("palette-item-{i}"))
+                .key(format!("palette-item-{}", cmd.id))
                 .role("option")
                 .label(cmd.label.clone())
                 .description(cmd.hint.clone().unwrap_or_default())
-                .position_in_set(i + 1, rows.len())
+                .position_in_set(index + 1, shown.len())
                 .focus_selected(chosen)
                 .w_full()
                 .min_h(34.0)
@@ -329,7 +350,7 @@ impl<'a> CommandPalette<'a> {
                 item = item.child(crate::Kbd::new(shortcut.clone()).build(k));
             }
             for bind in &self.rows {
-                item = bind(item, i);
+                item = bind(item, index);
             }
             list = list.child(item);
         }
@@ -533,15 +554,26 @@ mod tests {
         let at = |key: &str| els.iter().find(|e| e.key.as_deref() == Some(key));
         assert!(at("palette").is_some());
         assert!(at("palette-input").is_some());
-        assert!(at("palette-item-0").is_some());
-        for i in 8..12 {
-            assert!(at(&format!("palette-item-{i}")).is_none(), "no debe dibujar la fila {i}");
-        }
-        let selected = at("palette-item-0").unwrap_or_else(|| panic!("sin fila 0"));
-        assert_eq!(selected.fill, k.c.layer_02, "la fila elegida usa layer_02");
+        let rows: Vec<_> = els
+            .iter()
+            .filter(|e| e.key.as_deref().is_some_and(|key| key.starts_with("palette-item-")))
+            .collect();
+        assert!(!rows.is_empty(), "la consulta 'nuev' deja una fila");
+        assert!(rows.len() <= PALETTE_ROWS, "no debe dibujar más de {PALETTE_ROWS}: {}", rows.len());
+        assert_eq!(rows[0].fill, k.c.layer_02, "la fila elegida usa layer_02");
         let panel = at("palette").unwrap_or_else(|| panic!("sin panel"));
         assert!((panel.rect[2] - 420.0).abs() < 2.0, "ancho de la paleta: {:?}", panel.rect);
         assert!((panel.rect[0] + panel.rect[2] / 2.0 - 400.0).abs() < 1.0, "centrada");
+    }
+
+    #[test]
+    fn la_ventana_de_la_paleta_sigue_a_la_seleccion() {
+        assert_eq!(window_start(0, 20), 0);
+        assert_eq!(window_start(7, 20), 0);
+        assert_eq!(window_start(8, 20), 1);
+        assert_eq!(window_start(19, 20), 12);
+        assert_eq!(window_start(3, 5), 0, "sin desborde no se corre");
+        assert_eq!(window_start(0, 0), 0);
     }
 
     #[test]

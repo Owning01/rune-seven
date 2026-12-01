@@ -41,6 +41,9 @@ impl LicenseFile {
     /// Lee el texto del archivo. Tolera CRLF y espacios sobrantes en cada linea; devuelve
     /// None si falta el separador, la firma o alguna de las cuatro lineas del payload.
     pub fn from_text(text: &str) -> Option<LicenseFile> {
+        // Un BOM al principio (Bloc de notas guarda UTF-8 con BOM) se comia el nombre del
+        // usuario y la firma dejaba de coincidir.
+        let text = text.strip_prefix('\u{feff}').unwrap_or(text);
         let normalized = text.replace("\r\n", "\n").replace('\r', "\n");
         let mut payload: Vec<&str> = Vec::new();
         let mut signature: Option<&str> = None;
@@ -50,7 +53,8 @@ impl LicenseFile {
             if in_payload {
                 if line == SEPARATOR {
                     in_payload = false;
-                } else {
+                } else if !line.is_empty() {
+                    // Una linea en blanco antes del separador no es parte del payload.
                     payload.push(line);
                 }
             } else if signature.is_none() && !line.is_empty() {
@@ -66,7 +70,9 @@ impl LicenseFile {
             expires: payload[2].parse().ok()?,
             edition: payload[3].to_owned(),
         };
-        let signature = signature?.to_owned();
+        // La firma es hexadecimal: el caso no cambia el valor. Un archivo pasado por un
+        // editor que sube a mayusculas no tiene que quedar invalido.
+        let signature = signature?.to_ascii_lowercase();
         Some(LicenseFile { license, signature })
     }
 

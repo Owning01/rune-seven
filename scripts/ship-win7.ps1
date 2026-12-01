@@ -173,6 +173,21 @@ New-Item -ItemType Directory -Path $OutDir -Force | Out-Null
 $final = Join-Path $OutDir "$($app.Name).exe"
 Copy-Item -LiteralPath $exePath -Destination $final -Force
 
+# La autoactualizacion busca la carpeta scripts dentro de la app. Sin esta copia,
+# update::apply falla en el equipo del cliente aunque el codigo este correcto.
+$scriptsOut = Join-Path $OutDir 'scripts'
+New-Item -ItemType Directory -Path $scriptsOut -Force | Out-Null
+$scriptsSrc = Join-Path $Repo 'scripts'
+foreach ($tool in @('update.ps1', 'make-license.ps1')) {
+    $source = Join-Path $scriptsSrc $tool
+    if (Test-Path -LiteralPath $source) {
+        Copy-Item -LiteralPath $source -Destination (Join-Path $scriptsOut $tool) -Force
+    }
+    else {
+        Write-Warning "No se encontro $tool en scripts: el paquete queda sin esa herramienta."
+    }
+}
+
 $reportPath = Join-Path $OutDir 'audit-report.json'
 [System.IO.File]::WriteAllText(
     $reportPath,
@@ -230,13 +245,14 @@ Write-Host "[ship-win7] VEREDICTO: PASS | $mbExe MB | $final" -ForegroundColor G
 Write-Host "[ship-win7] Informe: $reportPath"
 
 if ($Zip) {
-    $files = @($final, $reportPath)
-    if ($sizeReport) {
-        $files += $sizePath
-    }
+    # El zip lleva la carpeta entera, no solo el exe: la carpeta scripts tiene que viajar
+    # con la app o la autoactualizacion falla en el equipo del cliente.
     $zipPath = Join-Path $OutDir "$($app.Name)-win7-$Arch.zip"
-    Compress-Archive -LiteralPath $files -DestinationPath $zipPath -Force
+    if (Test-Path -LiteralPath $zipPath) {
+        Remove-Item -LiteralPath $zipPath -Force
+    }
+    Compress-Archive -Path (Join-Path $OutDir '*') -DestinationPath $zipPath -Force
     $zipKb = [math]::Round((Get-Item -LiteralPath $zipPath).Length / 1KB, 1)
-    $names = ($files | ForEach-Object { Split-Path -Leaf $_ }) -join ', '
+    $names = (@(Get-ChildItem -LiteralPath $OutDir | Where-Object { $_.FullName -ne $zipPath } | ForEach-Object { $_.Name }) -join ', ')
     Write-Host "[ship-win7] ZIP: $zipPath ($zipKb KB) [$names]" -ForegroundColor Green
 }

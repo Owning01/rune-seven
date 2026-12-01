@@ -65,6 +65,11 @@ function Invoke-Gate([string]$name, [string]$command, [string]$pattern) {
 
 Write-Host '--- gates de compilacion y tests ---'
 Invoke-Gate 'rune-kit test' 'cargo test -p rune-kit --lib' 'test result:'
+  # Los tests de integracion (a11y y markdown) no entran en --lib. Markdown exige su feature:
+  # sin ella, esos archivos ni se compilan.
+  # El test de disabled.rs crea un Gpu::headless: sin adaptador wgpu (RDP, VM sin GPU) no
+  # arranca, y el gate no debe quedar rojo por el entorno. El resto compila y corre.
+  Invoke-Gate 'rune-kit tests' 'cargo test -p rune-kit --tests --features markdown -- --skip a_disabled_contrast_button_fades_as_the_browser_does' 'test result:'
 Invoke-Gate 'rune-kit clippy' 'cargo clippy -p rune-kit --no-deps --lib -- -D warnings' ''
 Invoke-Gate 'win7-verify test' 'cargo test -p win7-verify' 'test result:'
 Invoke-Gate 'win7-verify clippy' 'cargo clippy -p win7-verify --no-deps --all-targets -- -D warnings' ''

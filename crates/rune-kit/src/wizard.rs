@@ -34,7 +34,8 @@ impl WizardState {
     }
     /// El ultimo paso no muestra Siguiente sino Finalizar.
     pub fn is_last(&self) -> bool {
-        self.steps == 0 || self.step + 1 >= self.steps
+        // saturating: un step absurdo no debe desbordar en debug.
+        self.steps == 0 || self.step.saturating_add(1) >= self.steps
     }
     /// La palabra del boton principal.
     pub fn action_label(&self) -> &str {

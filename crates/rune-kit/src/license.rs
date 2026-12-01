@@ -2,6 +2,11 @@
 //!
 //! La firma cubre usuario, maquina, vencimiento y edicion. check valida la firma,
 //! la maquina y la fecha con un reloj inyectado por el llamador.
+//!
+//! Alcance real: la clave es compartida, asi que viaja dentro del exe —la app tiene que
+//! verificar sin red— y quien abra el binario con un editor hexadecimal la extrae. HMAC
+//! frena la copia casual y el cambio de la fecha a mano; no frena a quien quiere emitir sus
+//! propias licencias. Para eso hace falta firma asimetrica con la clave publica en el exe.
 
 use std::fmt;
 
@@ -245,9 +250,9 @@ pub enum LicenseError {
 impl fmt::Display for LicenseError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            LicenseError::BadSignature => f.write_str("firma de licencia no valida"),
+            LicenseError::BadSignature => f.write_str("firma de licencia no válida"),
             LicenseError::Expired { days_ago } => {
-                let unit = if *days_ago == 1 { "dia" } else { "dias" };
+                let unit = if *days_ago == 1 { "día" } else { "días" };
                 write!(f, "licencia vencida hace {days_ago} {unit}")
             }
             LicenseError::WrongMachine => f.write_str("la licencia corresponde a otro equipo"),

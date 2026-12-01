@@ -29,6 +29,7 @@
 //! ```
 
 use std::borrow::Cow;
+use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
@@ -102,19 +103,41 @@ impl TableViewState {
     /// ordenados por la columna elegida. El desempate es el indice original, asi que el orden
     /// es estable y un cambio de sentido no reordena los valores repetidos.
     pub fn visible(&self, rows: &[Vec<String>]) -> Vec<usize> {
+        let borrowed: Vec<&[String]> = rows.iter().map(Vec::as_slice).collect();
+        self.visible_refs(&borrowed)
+    }
+
+    /// Igual que visible, sobre filas ya prestadas: una app que guarda sus filas en una
+    /// struct propia no tiene que clonar cada celda en cada cuadro.
+    pub fn visible_refs(&self, rows: &[&[String]]) -> Vec<usize> {
         let needle = fold(&self.query);
-        let mut indices: Vec<usize> = (0..rows.len())
-            .filter(|&i| needle.is_empty() || rows[i].iter().any(|cell| fold(cell).contains(&needle)))
-            .collect();
+        let mut buffer = String::new();
+        let mut indices: Vec<usize> = if needle.is_empty() {
+            (0..rows.len()).collect()
+        } else {
+            let mut keep = Vec::new();
+            for (i, row) in rows.iter().enumerate() {
+                let mut hit = false;
+                for value in row.iter() {
+                    fold_into(&mut buffer, value);
+                    if buffer.contains(&needle) {
+                        hit = true;
+                        break;
+                    }
+                }
+                if hit {
+                    keep.push(i);
+                }
+            }
+            keep
+        };
         if let Some((column, dir)) = self.sort {
-            indices.sort_by(|&a, &b| {
-                let (x, y) = (cell(&rows[a], column), cell(&rows[b], column));
-                let cmp = match (x.parse::<f64>(), y.parse::<f64>()) {
-                    (Ok(x), Ok(y)) => x.partial_cmp(&y).unwrap_or(std::cmp::Ordering::Equal),
-                    _ => fold(x).cmp(&fold(y)),
-                };
-                dir.apply(cmp).then_with(|| a.cmp(&b))
-            });
+            // Una clave por fila, no una por comparacion: 5 000 filas pasan de decenas de
+            // miles de normalizaciones a 5 000.
+            let mut keyed: Vec<(SortKey, usize)> =
+                indices.into_iter().map(|i| (SortKey::for_cell(cell(rows[i], column)), i)).collect();
+            keyed.sort_by(|(a, ai), (b, bi)| dir.apply(a.order(b)).then_with(|| ai.cmp(bi)));
+            indices = keyed.into_iter().map(|(_, i)| i).collect();
         }
         indices
     }
@@ -135,9 +158,49 @@ fn cell(row: &[String], column: usize) -> &str {
 
 /// Quita los acentos latinos mas habituales y baja a minusculas. Sin dependencias nuevas:
 /// cubre el espanol y las vocales acentuadas del Latin-1.
+/// La clave de orden de una celda: numero cuando se puede, texto plegado si no.
+///
+/// Un importe con formato ("$ 10.000,00") tiene que ordenar por su valor: comparado como
+/// texto, "10.000" cae antes que "9.000" y la tabla miente.
+enum SortKey {
+    Number(f64),
+    Text(String),
+}
+
+impl SortKey {
+    fn for_cell(value: &str) -> SortKey {
+        let trimmed = value.trim();
+        match trimmed.parse::<f64>() {
+            Ok(number) if number.is_finite() => return SortKey::Number(number),
+            _ => {}
+        }
+        if let Some(cents) = crate::parse_money(trimmed) {
+            return SortKey::Number(cents as f64);
+        }
+        SortKey::Text(fold(trimmed))
+    }
+
+    fn order(&self, other: &SortKey) -> Ordering {
+        match (self, other) {
+            (SortKey::Number(a), SortKey::Number(b)) => a.partial_cmp(b).unwrap_or(Ordering::Equal),
+            (SortKey::Text(a), SortKey::Text(b)) => a.cmp(b),
+            (SortKey::Number(_), SortKey::Text(_)) => Ordering::Less,
+            (SortKey::Text(_), SortKey::Number(_)) => Ordering::Greater,
+        }
+    }
+}
+
 fn fold(s: &str) -> String {
-    s.chars()
-        .map(|c| match c {
+    let mut out = String::with_capacity(s.len());
+    fold_into(&mut out, s);
+    out
+}
+
+/// Igual que fold pero reusa el buffer: filtrar 5 000 filas no debe crear 35 000 cadenas
+/// por cuadro.
+fn fold_into(out: &mut String, s: &str) {
+    out.clear();
+    out.extend(s.chars().map(|c| match c {
             'á' | 'à' | 'ä' | 'â' | 'ã' | 'å' | 'Á' | 'À' | 'Ä' | 'Â' | 'Ã' | 'Å' => 'a',
             'ç' | 'Ç' => 'c',
             'é' | 'è' | 'ë' | 'ê' | 'É' | 'È' | 'Ë' | 'Ê' => 'e',
@@ -146,10 +209,9 @@ fn fold(s: &str) -> String {
             'ó' | 'ò' | 'ö' | 'ô' | 'õ' | 'Ó' | 'Ò' | 'Ö' | 'Ô' | 'Õ' => 'o',
             'ú' | 'ù' | 'ü' | 'û' | 'Ú' | 'Ù' | 'Ü' | 'Û' => 'u',
             'ý' | 'ÿ' | 'Ý' => 'y',
-            c if c.is_ascii_uppercase() => c.to_ascii_lowercase(),
-            c => c,
-        })
-        .collect()
+        c if c.is_ascii_uppercase() => c.to_ascii_lowercase(),
+        c => c,
+    }));
 }
 
 /// A compact table's row height ([Table::compact]).
@@ -1130,6 +1192,21 @@ mod tests {
         assert_eq!(view.visible(&rows).first().copied(), Some(9));
         view.toggle_sort(1);
         assert_eq!(view.visible(&rows).first().copied(), Some(0));
+    }
+
+    #[test]
+    fn un_importe_con_formato_ordena_por_valor() {
+        let rows: Vec<Vec<String>> = vec![
+            vec!["a".into(), "$ 10.000,00".into(), "1.234,56".into()],
+            vec!["b".into(), "$ 9.000,00".into(), "234,56".into()],
+            vec!["c".into(), "$ 1.000,00".into(), "-12,00".into()],
+        ];
+        let mut view = TableViewState::new();
+        view.toggle_sort(1);
+        // Comparado como texto, "10.000" cae antes que "9.000" y la tabla miente.
+        assert_eq!(view.visible(&rows), vec![2, 1, 0]);
+        view.toggle_sort(2);
+        assert_eq!(view.visible(&rows), vec![2, 1, 0], "el signo tambien se ordena por valor");
     }
 
     #[test]

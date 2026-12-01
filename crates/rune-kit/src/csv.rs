@@ -128,10 +128,15 @@ pub fn to_money(cents: i64) -> String {
     format!("{}{},{:02}", if negative { "-" } else { "" }, grouped, n % 100)
 }
 
-/// Acepta 1.234,56, 1234.56, '$ 1.234,56' y '-1.234,56'. Devuelve centavos.
+/// Acepta 1.234,56, 1234.56, '$ 1.234,56', '-1.234,56' y 1.234.567 (miles sin
+/// decimales). Devuelve centavos.
+///
+/// Mas de un separador igual solo puede ser de miles: "1.234.567" son 1 234 567 pesos.
+/// La version anterior lo tomaba como decimal, dejaba "234.567" del lado de la fraccion y
+/// devolvia None, asi que un CSV exportado sin decimales no se podia importar.
 pub fn parse_money(s: &str) -> Option<i64> {
     let mut sign = 1i64;
-    let mut clean = String::new();
+    let mut clean = String::with_capacity(s.len());
     for c in s.trim().chars() {
         match c {
             '$' | '€' | '£' | ' ' | '\u{a0}' | '\t' => {}
@@ -146,38 +151,49 @@ pub fn parse_money(s: &str) -> Option<i64> {
     }
     let commas = clean.matches(',').count();
     let dots = clean.matches('.').count();
+    // El separador decimal es el que aparece ultimo. Con un solo tipo de separador, un
+    // unico grupo de tres cifras al final es de miles ("1.234"); mas de uno, tambien.
     let decimal = if commas > 0 && dots > 0 {
         if clean.rfind(',')? > clean.rfind('.')? { ',' } else { '.' }
     } else if commas > 0 {
-        let tail = clean.rsplit(',').next()?;
-        if commas == 1 && tail.len() == 3 { '.' } else { ',' }
+        let groups = if commas > 1 { groups_of_three(&clean, ',') } else { last_group_len(&clean, ',') == 3 };
+        if groups { '.' } else { ',' }
     } else if dots > 0 {
-        let tail = clean.rsplit('.').next()?;
-        if dots == 1 && tail.len() == 3 { ',' } else { '.' }
+        let groups = if dots > 1 { groups_of_three(&clean, '.') } else { last_group_len(&clean, '.') == 3 };
+        if groups { ',' } else { '.' }
     } else {
-        clean.push('.');
         '.'
     };
     let thousands = if decimal == ',' { '.' } else { ',' };
-    let mut number = String::new();
-    for c in clean.chars() {
-        if c == thousands {
-            continue;
-        }
-        number.push(if c == decimal { '.' } else { c });
-    }
-    let (int_part, frac_part) = number.split_once('.').unwrap_or((&number, ""));
-    if int_part.is_empty() || !int_part.chars().all(|c| c.is_ascii_digit()) {
+    let number: String = clean.chars().filter(|c| *c != thousands).collect();
+    let (int_part, frac_part) = number.split_once(decimal).unwrap_or((&number, ""));
+    if !int_part.chars().all(|c| c.is_ascii_digit()) || !frac_part.chars().all(|c| c.is_ascii_digit()) {
         return None;
     }
-    if !frac_part.chars().all(|c| c.is_ascii_digit()) {
-        return None;
+    // Sin f64: el importe se arma con enteros, asi 99 999 999 999,99 no pierde centavos.
+    let whole: i64 = if int_part.is_empty() { 0 } else { int_part.parse().ok()? };
+    let digits = frac_part.as_bytes();
+    let first = digits.first().map_or(0, |d| i64::from(d - b'0'));
+    let second = digits.get(1).map_or(0, |d| i64::from(d - b'0'));
+    let mut cents = whole.checked_mul(100)?.checked_add(first * 10 + second)?;
+    if digits.get(2).is_some_and(|d| *d >= b'5') {
+        cents = cents.checked_add(1)?;
     }
-    let value: f64 = number.parse().ok()?;
-    if !value.is_finite() {
-        return None;
-    }
-    Some(sign * (value * 100.0).round() as i64)
+    Some(sign * cents)
+}
+
+/// Cuantos caracteres tiene el ultimo grupo separado por sep.
+fn last_group_len(clean: &str, sep: char) -> usize {
+    clean.rsplit(sep).next().map_or(0, str::len)
+}
+
+/// true si todos los grupos desde el primero hasta el ultimo tienen tres cifras.
+fn groups_of_three(clean: &str, sep: char) -> bool {
+    let mut groups = clean.split(sep);
+    let first = groups.next().unwrap_or("");
+    (1..=3).contains(&first.len())
+        && first.chars().all(|c| c.is_ascii_digit())
+        && groups.all(|g| g.len() == 3 && g.chars().all(|c| c.is_ascii_digit()))
 }
 
 #[cfg(test)]
@@ -226,6 +242,15 @@ mod tests {
         assert_eq!(parse_money("$ 1.234,56"), Some(123456));
         assert_eq!(parse_money("-1.234,56"), Some(-123456));
         assert_eq!(parse_money("€ 12"), Some(1200));
+        // Miles sin decimales: el separador repetido agrupa, no corta la fraccion.
+        assert_eq!(parse_money("1.234.567"), Some(123_456_700));
+        assert_eq!(parse_money("1.234.567,89"), Some(123_456_789));
+        assert_eq!(parse_money("1,234,567.89"), Some(123_456_789));
+        assert_eq!(parse_money("1.234"), Some(123_400));
+        assert_eq!(parse_money("99.999.999.999,99"), Some(9_999_999_999_999));
+        assert_eq!(parse_money(",5"), Some(50));
+        assert_eq!(parse_money("1,2355"), Some(124), "redondea el tercer decimal");
+        assert_eq!(parse_money("99999999999999999999"), None, "no desborda");
         for bad in ["", "abc", "1.2.3.4x", "1;2", "12-3"] {
             assert_eq!(parse_money(bad), None, "{bad:?} debería fallar");
         }

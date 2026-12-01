@@ -28,7 +28,12 @@ param(
 
     [string]$Exe,
 
-    [switch]$Restart
+    [switch]$Restart,
+
+    # Proceso que tiene que terminar antes de reemplazar el exe. Lo pasa apply_and_exit
+    # con su propio PID: Windows no deja mover un exe en ejecucion y lanzar el nuevo sin
+    # cerrar el viejo deja dos copias abiertas.
+    [int]$WaitPid = 0
 )
 
 Set-StrictMode -Version Latest
@@ -128,6 +133,19 @@ foreach ($item in $stale) {
 }
 
 $tmp = [System.IO.Path]::GetTempPath()
+if ($WaitPid -gt 0) {
+    try {
+        $running = [System.Diagnostics.Process]::GetProcessById($WaitPid)
+        if (-not $running.WaitForExit(60000)) {
+            Write-Host ('[update] El proceso ' + $WaitPid + ' no cerro en 60 s; se intenta igual.')
+        }
+    }
+    catch {
+        # Ya no existe: es lo normal cuando la app se cerro al recibir el Ok.
+    }
+    Start-Sleep -Milliseconds 400
+}
+
 $stamp = [guid]::NewGuid().ToString('N')
 $zipPath = Join-Path $tmp ('rune-update-download-' + $stamp + '.zip')
 $extractDir = Join-Path $tmp ('rune-update-' + $stamp)
@@ -138,6 +156,11 @@ $code = 0
 try {
     if (Test-Path -LiteralPath $Url -PathType Leaf) {
         Copy-Item -LiteralPath $Url -Destination $zipPath -Force
+        # Rune deja el zip verificado en %TEMP% para pasarlo por -Url. Ya esta copiado:
+        # borrarlo evita que cada actualizacion deje hasta 64 MB en la carpeta temporal.
+        if ((Split-Path -Leaf $Url) -like 'rune-update-apply-*.zip') {
+            Remove-Item -LiteralPath $Url -Force -ErrorAction SilentlyContinue
+        }
     }
     else {
         # WebClient funciona tambien en PowerShell 2.0 (Invoke-WebRequest no).

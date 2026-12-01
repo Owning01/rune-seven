@@ -62,7 +62,7 @@ fn view(s: &State, _: &mut Cx<State>) -> El {
         .placeholder("Buscar tareas...")
         .label("Buscar tareas")
         .on_edit(|st: &mut State| &mut st.query)
-        .on_change(|st: &mut State, _| st.notice = "Busqueda actualizada".to_owned())
+        .on_change(|st: &mut State, _| st.notice = "Búsqueda actualizada".to_owned())
         .width(None)
         .build(&k)
         .key("search");

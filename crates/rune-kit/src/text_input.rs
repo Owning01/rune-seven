@@ -439,8 +439,9 @@ impl TextInput {
         if (self.copy && !self.edit.is_secure()) || self.clear {
             let (glyph, side, radius) =
                 if self.clear { (k.glyph.clear, 28.0, k.radius.md) } else { (k.glyph.copy, 20.0, k.radius.sm) };
-            // A button in the field: a focus stop of its own, so Tab reaches it and Space or
-            // Return presses it. Its ring sits on its own edge, clear of the 16 point glyph.
+            // Un boton adentro del campo no es parada de Tab: con foco propio, el clic le
+            // robaba el foco al editor y habia que volver a hacer clic para seguir
+            // escribiendo. Copiar tambien esta en Ctrl+C y limpiar en Ctrl+A + Supr.
             let mut b = row()
                 .key("action")
                 .role("button")
@@ -449,8 +450,7 @@ impl TextInput {
                 .self_center()
                 .center()
                 .radius(radius)
-                .focusable(!disabled)
-                .focus_ring(2.0, 0.0, c.border_focus)
+                .focusable(false)
                 .child(icon(glyph, 16.0).color(c.icon_muted))
                 .disabled(disabled);
             if self.clear {
@@ -1227,7 +1227,7 @@ mod tests {
     }
 
     #[test]
-    fn the_field_buttons_are_tab_stops_and_space_presses_them() {
+    fn the_field_button_is_not_a_tab_stop_and_a_press_still_copies() {
         let mut rt = Runtime::new(
             Copying { edit: TextEdit::new("C:\\Temp"), copies: 0 },
             copying,
@@ -1242,14 +1242,19 @@ mod tests {
         let box_path = path("path").unwrap_or_default();
         let focused = els.iter().find(|e| e.focused).map(|e| e.path.clone());
         assert!(focused.as_deref().is_some_and(|p| p.starts_with(&box_path)), "Tab reaches the field's editor");
-        rt.key(KeyEvent { key: Key::Tab, mods: Mods::default() });
+        // El boton no puede quedar entre el editor y el campo siguiente: su clic no debe
+        // mover el foco, y el teclado ya tiene Ctrl+C.
+        let action = els
+            .iter()
+            .find(|e| e.key.as_deref() == Some("action"))
+            .unwrap_or_else(|| panic!("sin boton en el campo"));
+        assert!(!action.focusable, "el boton del campo no entra en el orden de Tab");
+        let (x, y) = rt.find("action").unwrap_or_else(|| panic!("sin boton"));
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
         rt.frame(0.0);
-        let els = rt.elements();
-        let focused = els.into_iter().find(|e| e.focused).unwrap_or_else(|| panic!("Tab left the field"));
-        assert!(focused.path.starts_with(&box_path) && focused.key.as_deref() == Some("action"), "then its copy button");
-        rt.key(KeyEvent { key: Key::Text(" ".into()), mods: Mods::default() });
-        rt.frame(0.0);
-        assert_eq!(rt.state.copies, 1, "Space presses the focused button");
+        assert_eq!(rt.state.copies, 1, "el clic copia igual");
+        assert!(rt.state.edit.focused, "y el editor conserva el foco");
     }
 
     fn k_line() -> f32 {

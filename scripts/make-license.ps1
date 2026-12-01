@@ -37,6 +37,10 @@
 .PARAMETER Secret
     Secreto compartido con la app. Obligatorio; sin el no se puede firmar.
 
+    Pasarlo por variable de entorno RUNE_LICENSE_SECRET o dejarlo vacio para que lo
+    pida por teclado: -Secret queda en el historial de PowerShell (PSReadLine guarda
+    cada linea) y en el listado de procesos mientras el script corre.
+
 .PARAMETER Out
     Archivo de salida. Por defecto .\licencia.txt.
 
@@ -49,7 +53,8 @@
     Imprime el machine_id de este equipo y no escribe nada.
 
 .EXAMPLE
-    .\scripts\make-license.ps1 -User "Ana" -Machine "0a1b2c3d4e5f" -Days 365 -Secret "s3creto"
+    $env:RUNE_LICENSE_SECRET = "s3creto"
+    .\scripts\make-license.ps1 -User "Ana" -Machine "0a1b2c3d4e5f" -Days 365
 
 .EXAMPLE
     .\scripts\make-license.ps1 -User "Demo" -Machine "demo-machine" -Expires 2000000000 -Secret "demo-secret" -Out "licencia-demo.txt"
@@ -76,8 +81,23 @@ $ErrorActionPreference = "Stop"
 $lf = [string][char]10
 
 if ([string]::IsNullOrWhiteSpace($Secret)) {
-    [Console]::Error.WriteLine("ERROR: falta -Secret. Sin el secreto no se puede firmar la licencia.")
-    [Console]::Error.WriteLine('Uso: .\scripts\make-license.ps1 -User "Ana" -Machine "<machine_id>" -Days 365 -Secret "<secreto>"')
+    $Secret = [Environment]::GetEnvironmentVariable("RUNE_LICENSE_SECRET")
+}
+if ([string]::IsNullOrWhiteSpace($Secret)) {
+    $secure = Read-Host -AsSecureString "Secreto de firma"
+    if ($null -ne $secure -and $secure.Length -gt 0) {
+        $bstr = [System.Runtime.InteropServices.Marshal]::SecureStringToBSTR($secure)
+        try {
+            $Secret = [System.Runtime.InteropServices.Marshal]::PtrToStringBSTR($bstr)
+        }
+        finally {
+            [System.Runtime.InteropServices.Marshal]::ZeroFreeBSTR($bstr)
+        }
+    }
+}
+if ([string]::IsNullOrWhiteSpace($Secret)) {
+    [Console]::Error.WriteLine("ERROR: falta el secreto. Sin el no se puede firmar la licencia.")
+    [Console]::Error.WriteLine('Uso: $env:RUNE_LICENSE_SECRET = "<secreto>"; .\scripts\make-license.ps1 -User "Ana" -Machine "<machine_id>" -Days 365')
     exit 2
 }
 

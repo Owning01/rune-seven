@@ -630,14 +630,16 @@ let picker = DatePicker::new(&amp;s.field).state(&amp;mut s.cal).open(true).buil
 <h3>Emitir y leer una licencia <span class="tag-new">real</span></h3>
 <p>El flujo completo son tres piezas: el script que emite, el archivo que lee la app y el aviso que ve el usuario. La app llama a <code>status(app, secret, now)</code> y decide con <code>allows_app()</code>: solo <code>Valid</code> y <code>ExpiringSoon</code> dejan entrar. <code>ExpiringSoon</code> es 15 días o menos.</p>
 <figure class="code"><figcaption>Emisión, archivo y aviso</figcaption><pre><code># el vendedor emite para el equipo del cliente
-.\scripts\make-license.ps1 -User "Ana Perez" -Machine b124c8583498 -Days 365 -Edition "Estudio Rune" -Secret $env:RUNE_SECRET -Out licencia.txt
+$env:RUNE_LICENSE_SECRET = "el-secreto-de-la-app"
+.\scripts\make-license.ps1 -User "Ana Perez" -Machine b124c8583498 -Days 365 -Edition "Estudio Rune" -Out licencia.txt
 
 # la app, al arrancar
 let estado = rune_kit::status("mi-app", SECRET, ahora);
 if !estado.allows_app() { /* mostrar LicenseNotice y bloquear */ }
 let aviso = LicenseNotice::new(&amp;estado).compact(true).build(&amp;k);</code></pre></figure>
 <p>El archivo vive en <code>%APPDATA%\&lt;app&gt;\licencia.txt</code> y tiene seis líneas: usuario, máquina, vencimiento en segundos Unix, edición, un <code>---</code> y la firma en 64 hex.</p>
-<p class="small"><strong>Dos trampas.</strong> Primero: en PowerShell 5.1, <code>[System.Security.Cryptography.HMACSHA256]::Create()</code> devuelve un HMACSHA1 de 160 bits, porque <code>Create()</code> es el método estático heredado de <code>HMAC</code>; la firma sale de 40 hex y <code>verify</code> la rechaza. Usá <code>::new($clave)</code>. Segundo: <code>machine_id()</code> usa el serial del volumen del sistema, así que reformatear Windows invalida la licencia y hay que emitir otra.</p>
+<p class="small"><strong>Tres trampas.</strong> Primero: en PowerShell 5.1, <code>[System.Security.Cryptography.HMACSHA256]::Create()</code> devuelve un HMACSHA1 de 160 bits, porque <code>Create()</code> es el método estático heredado de <code>HMAC</code>; la firma sale de 40 hex y <code>verify</code> la rechaza. Usá <code>::new($clave)</code>. Segundo: <code>machine_id()</code> usa el serial del volumen del sistema, así que reformatear Windows invalida la licencia y hay que emitir otra. Tercero: el secreto viaja dentro del exe, porque la app tiene que verificar sin red; con un editor hexadecimal se extrae y se emiten licencias. HMAC frena la copia casual, no a quien abre el binario: para eso hace falta firma asimétrica y la clave pública en el exe.</p>
+<p class="small">El script toma el secreto de <code>-Secret</code>, de la variable <code>RUNE_LICENSE_SECRET</code> o lo pide por teclado con <code>Read-Host -AsSecureString</code>. <code>-Secret</code> queda en el historial de PowerShell y en el listado de procesos: usalo solo en una máquina de prueba.</p>
 <h3>Autoactualización <span class="tag-new">real</span></h3>
 <p>La app compara su versión con un manifiesto publicado, y si hay una nueva se lo dice al usuario. Descargar, verificar y reemplazar lo hace <code>scripts/update.ps1</code>, que ya restaura el exe anterior si el reemplazo falla.</p>
 <figure class="code"><figcaption>Manifiesto publicado y comprobación en la app</figcaption><pre><code># version.txt servido junto al zip
@@ -649,8 +651,11 @@ mandatory=false
 
 # en la app
 if let Some(m) = rune_kit::check_for_update("1.4.1", "https://ejemplo.com/mi-app/version.txt")? {
-    rune_kit::apply(&amp;m, app_dir, "mi-app.exe", true)?;
+    rune_kit::apply_and_exit(&amp;m, app_dir, "mi-app.exe", true)?;
+    // el script espera a que ESTE proceso termine, reemplaza el exe y relanza la app
+    std::process::exit(0);
 }</code></pre></figure>
+<p class="small"><strong>Cómo se instala sin trabar la app.</strong> <code>apply</code> espera al script y bloquea la interfaz; <code>apply_and_exit</code> lanza el script con el PID de la app, devuelve enseguida y el script reemplaza el exe y relanza cuando el proceso muere. Sin eso quedan dos copias corriendo. La descarga tiene tope de 30 s y el trabajo del script de 180 s: un servidor que acepta la conexión y calla ya no cuelga la app. <code>ship-win7.ps1</code> copia <code>update.ps1</code> y <code>make-license.ps1</code> dentro de <code>dist\&lt;app&gt;-win7\scripts\</code>: sin esa carpeta, <code>apply</code> falla en el equipo del cliente.</p>
 <p class="small"><strong>Límites reales.</strong> El manifiesto no está firmado: se verifica el hash que él mismo anuncia, así que quien controle el canal cambia URL y hash juntos. Para confianza real hay que firmarlo con <code>sign</code>/<code>verify</code>. En Windows 7 sin el parche de TLS 1.2, <code>URLDownloadToFileW</code> puede no conectar con servidores modernos. Y solo reemplaza el exe: no instala DLLs ni datos.</p>
 <h3>Catalog, Lang y plural <span class="tag-new">real</span></h3>
 <p><code>Lang</code> deriva <code>Copy</code>, <code>Debug</code>, <code>Default</code> (<code>Es</code>), <code>Eq</code> y <code>PartialEq</code>; <code>Catalog</code> tiene campos privados y deriva <code>Clone</code>, <code>Debug</code> y <code>Default</code>. <code>Catalog</code> guarda los overrides aparte de la tabla de fábrica. <code>get</code> devuelve el override, el texto de fábrica o la clave, en ese orden; <code>set</code> afecta a los dos idiomas y sobrevive a <code>set_lang</code>. <code>t</code> sustituye marcadores <code>{name}</code> y deja los desconocidos como están. <code>plural</code> usa solo dos formas: <code>n == 1</code> y el resto; interpola <code>{n}</code>.</p>

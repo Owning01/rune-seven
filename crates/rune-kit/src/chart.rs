@@ -180,7 +180,9 @@ impl Chart {
         }
         let n = self.points.len() as f32;
         let slot = if self.kind == ChartKind::Bars { pw / n } else { ph / n };
-        let thick = (slot * BAR_FILL).max(1.0).min(slot);
+        // Una barra nunca baja de 1 punto: con mas puntos que pixeles se superponen en una
+        // banda continua en vez de desaparecer bajo el ancho minimo.
+        let thick = if slot >= 1.0 { (slot * BAR_FILL).max(1.0).min(slot) } else { 1.0 };
         let gap = (slot - thick) * 0.5;
         let mut out = Vec::new();
         for (i, p) in self.points.iter().enumerate() {

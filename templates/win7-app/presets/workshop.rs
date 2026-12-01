@@ -84,7 +84,7 @@ impl Default for State {
                 Orden { numero: "OT-2049", cliente: "Escuela San Martín", equipo: "Proyector de aula", falla: "Sin imagen", estado: Estado::Listo, ingreso: "11/11", presupuesto: 1980000 },
                 Orden { numero: "OT-2050", cliente: "Restaurante El Olivo", equipo: "Freidora industrial", falla: "Termostato falla", estado: Estado::Ingresado, ingreso: "19/11", presupuesto: 3490000 },
             ],
-            aviso: "Taller mecánico - ordenes abiertas".to_owned(),
+            aviso: "Taller mecánico - órdenes abiertas".to_owned(),
         }
     }
 }
@@ -129,7 +129,9 @@ impl State {
 
 fn money(cents: i64) -> String {
     let n = cents.unsigned_abs();
-    format!("$ {},{:02}", fmt_number_es((n / 100) as i64), n % 100)
+    // El signo importa: un presupuesto negativo se leia como positivo.
+    let signo = if cents < 0 { "-" } else { "" };
+    format!("{signo}$ {},{:02}", fmt_number_es((n / 100) as i64), n % 100)
 }
 
 fn kit(dark: bool) -> Kit { Kit::modern_with_accent(dark, ACCENT) }
@@ -158,7 +160,7 @@ fn view(s: &State, _cx: &mut Cx<State>) -> El {
         .control_size(ControlSize::Mini).variant(ButtonVariant::Ghost)
         .on_press(|st: &mut State| st.dark = !st.dark).build(&k).key("theme");
     let barra = WindowTitlebar::new("Taller Rune")
-        .subtitle("Ordenes de reparación").badge("v1.0")
+        .subtitle("Órdenes de reparación").badge("v1.0")
         .trailing(row().key("theme-wrap").center_y().child(tema)).build_for::<State>(&k);
 
     let counts = s.kpis();
@@ -181,7 +183,7 @@ fn view(s: &State, _cx: &mut Cx<State>) -> El {
 
     let cell_kit = k.clone();
     let tabla = Table::new(tabla_state, tabla_state_mut, num_filas, id_fila)
-        .name("Ordenes del taller")
+        .name("Órdenes del taller")
         .column(TableColumn::new("numero", "Número").width(80.0).sortable())
         .column(TableColumn::new("cliente", "Cliente").flex(1.3).min(112.0).sortable())
         .column(TableColumn::new("equipo", "Equipo").flex(1.3).min(112.0))
@@ -189,7 +191,7 @@ fn view(s: &State, _cx: &mut Cx<State>) -> El {
         .column(TableColumn::new("estado", "Estado").width(122.0))
         .column(TableColumn::new("ingreso", "Ingreso").width(86.0).align(Align::End))
         .column(TableColumn::new("presupuesto", "Presupuesto").width(108.0).align(Align::End))
-        .striped(true).empty_message("Sin ordenes con esa búsqueda").style(table_style(&k))
+        .striped(true).empty_message("Sin órdenes con esa búsqueda").style(table_style(&k))
         .cell(move |st: &State, i: usize, col: &str| {
             let Some(o) = st.visibles().get(i).and_then(|&idx| st.ordenes.get(idx)) else { return Cell::text(""); };
             match col {
@@ -213,12 +215,12 @@ fn view(s: &State, _cx: &mut Cx<State>) -> El {
 
     let status = StatusBar::new().left(s.aviso.clone())
         .badge(if s.dark { "Oscuro" } else { "Claro" }, c.success)
-        .right(format!("{} de {} ordenes", s.visibles().len(), s.ordenes.len()))
+        .right(format!("{} de {} órdenes", s.visibles().len(), s.ordenes.len()))
         .build(&k).key("status-bar");
 
     col().key("root").w_full().h_full().padding(12.0).gap(8.0).fill(c.page)
         .child(barra)
-        .child(text("Ordenes de reparación").key("section-title").font(type13().body_strong).color(c.text_base))
+        .child(text("Órdenes de reparación").key("section-title").font(type13().body_strong).color(c.text_base))
         .child(kpis)
         .child(row().key("toolbar").w_full().gap(8.0).center_y()
             .child(row().key("search-wrap").grow(1.0).shrink().min_w(120.0).child(buscar.w_full())).child(avanzar))

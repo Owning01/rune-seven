@@ -61,3 +61,35 @@ required-features = ["markdown", "mermaid"]
 
 [lints]
 workspace = true
+
+[[test]]
+name = "markdown"
+required-features = ["markdown"]
+
+[[test]]
+name = "markdown_blocks_and_highlights"
+required-features = ["markdown"]
+
+[[test]]
+name = "markdown_copy_source"
+required-features = ["markdown"]
+
+[[test]]
+name = "markdown_find"
+required-features = ["markdown"]
+
+[[test]]
+name = "markdown_link_menu"
+required-features = ["markdown"]
+
+[[test]]
+name = "markdown_select"
+required-features = ["markdown"]
+
+[[test]]
+name = "markdown_stream_tail"
+required-features = ["markdown"]
+
+[[test]]
+name = "markdown_table_card"
+required-features = ["markdown"]

@@ -86,14 +86,14 @@ impl State {
                 p.categoria.to_owned(),
                 p.stock.to_string(),
                 p.minimo.to_string(),
-                rune_kit::csv::to_money(p.costo),
-                rune_kit::csv::to_money(p.valor()),
+                rune_kit::to_money(p.costo),
+                rune_kit::to_money(p.valor()),
             ]);
         }
         let home = std::env::var("USERPROFILE").unwrap_or_default();
         let dir = if home.is_empty() { String::from(".") } else { format!("{home}\\Documents") };
         let path = format!("{dir}\\stock-deposito.csv");
-        self.aviso = match std::fs::write(&path, rune_kit::csv::encode_with_bom(&rows)) {
+        self.aviso = match std::fs::write(&path, rune_kit::encode_with_bom(&rows)) {
             Ok(()) => format!("Exportado a {path}"),
             Err(e) => format!("No se pudo exportar: {e}"),
         };

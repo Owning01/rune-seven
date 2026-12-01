@@ -6,6 +6,12 @@
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
+/// El anio minimo y el maximo que Date representa. Fuera de ahi la fecha gregoriana no
+/// entra en un i32 y las conversiones recortaban el anio en silencio.
+pub const MIN_YEAR: i32 = 1;
+/// Ver MIN_YEAR.
+pub const MAX_YEAR: i32 = 9999;
+
 /// Una fecha del calendario gregoriano. month va de 1 a 12 y day del 1 al ultimo dia
 /// de ese mes. Se construye con Date::new o Date::from_ymd.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -118,7 +124,7 @@ impl Date {
     /// Suma (o resta) meses. Si el dia no existe en el mes destino, se recorta al ultimo dia.
     pub fn add_months(self, n: i32) -> Date {
         let total = i64::from(self.year) * 12 + i64::from(self.month.saturating_sub(1)) + i64::from(n);
-        let year = total.div_euclid(12);
+        let year = total.div_euclid(12).clamp(i64::from(MIN_YEAR), i64::from(MAX_YEAR));
         let month = total.rem_euclid(12) + 1;
         let day = self.day.min(Date::days_in_month(year as i32, month as u8));
         Date { year: year as i32, month: month as u8, day }
@@ -203,10 +209,10 @@ impl Date {
         match w {
             Weekday::Mon => "Lunes",
             Weekday::Tue => "Martes",
-            Weekday::Wed => "Miercoles",
+            Weekday::Wed => "Miércoles",
             Weekday::Thu => "Jueves",
             Weekday::Fri => "Viernes",
-            Weekday::Sat => "Sabado",
+            Weekday::Sat => "Sábado",
             Weekday::Sun => "Domingo",
         }
     }
@@ -226,6 +232,9 @@ fn days_from_civil(y: i32, m: u8, d: u8) -> i64 {
 /// Fecha civil correspondiente a los dias desde 1970-01-01. Howard Hinnant,
 /// civil_from_days. El algoritmo produce siempre un mes y un dia validos.
 fn civil_from_days(days: i64) -> Date {
+    // Fuera de 1..=9999 el anio no entra en i32 y el cast truncaba en silencio: la fecha
+    // salia con un anio inventado. Se recorta al limite representable.
+    let days = days.clamp(days_from_civil(MIN_YEAR, 1, 1), days_from_civil(MAX_YEAR, 12, 31));
     let z = days + 719_468;
     let era = z.div_euclid(146_097);
     let doe = z - era * 146_097;

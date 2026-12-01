@@ -7,6 +7,10 @@
 //! Con la app entera en CrudState:
 //!
 //!     Crud::new(&s, &SPEC).on(handle).build(&k)
+//!
+//! Limite conocido: Crud arma un elemento por fila visible, sin virtualizar. Con cientos de
+//! filas anda; con miles, cada cuadro cuesta O(n) y conviene Table, que solo construye las
+//! filas en pantalla.
 
 use std::rc::Rc;
 
@@ -258,8 +262,9 @@ impl CrudState {
 
     /// Indices visibles despues de filtrar, ordenar y aplicar page_size.
     pub fn visible_rows(&self, spec: &CrudSpec) -> Vec<usize> {
-        let cells: Vec<Vec<String>> = self.rows.iter().map(|r| r.cells.clone()).collect();
-        let mut visible = self.view.visible(&cells);
+        // Se prestan las celdas: clonarlas por cuadro costaba una asignacion por fila.
+        let borrowed: Vec<&[String]> = self.rows.iter().map(|r| r.cells.as_slice()).collect();
+        let mut visible = self.view.visible_refs(&borrowed);
         if spec.page_size > 0 {
             visible.truncate(spec.page_size);
         }
@@ -304,20 +309,9 @@ impl CrudState {
     }
 }
 
-/// Comprueba AAAA-MM-DD sin dependencias de fecha.
+/// Comprueba AAAA-MM-DD con el calendario real: febrero no tiene 30 y el 29 depende del ano.
 fn valid_date(s: &str) -> bool {
-    let parts: Vec<&str> = s.trim().split('-').collect();
-    if parts.len() != 3 {
-        return false;
-    }
-    let (Some(year), Some(month), Some(day)) = (parts.first(), parts.get(1), parts.get(2)) else { return false };
-    if year.len() != 4 || month.len() != 2 || day.len() != 2 {
-        return false;
-    }
-    let (Ok(_y), Ok(m), Ok(d)) = (year.parse::<u32>(), month.parse::<u32>(), day.parse::<u32>()) else {
-        return false;
-    };
-    (1..=12).contains(&m) && (1..=31).contains(&d)
+    crate::Date::parse_iso(s.trim()).is_some()
 }
 
 type Notify<S> = Rc<dyn for<'b> Fn(&mut S, CrudEvent<'b>, &mut Tx)>;

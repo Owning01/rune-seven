@@ -15,6 +15,8 @@ use std::cmp::Ordering;
 use std::fmt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::mpsc;
+use std::time::Duration;
 
 use rune::{El, el, row, text};
 
@@ -22,6 +24,13 @@ use crate::{Acts, Button, ControlSize, Kit, truncate_ellipsis};
 
 /// El tope de una descarga: 64 MB.
 const MAX_BYTES: u64 = 64 * 1024 * 1024;
+
+/// Lo que se espera por una descarga antes de darla por perdida. URLDownloadToFileW no
+/// acepta un timeout propio: un servidor que acepta la conexion y calla colgaria la app.
+const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// Lo que se espera a que el script de reemplazo termine cuando la llamada es bloqueante.
+const SCRIPT_TIMEOUT: Duration = Duration::from_secs(180);
 
 /// Lo que publica el servidor de actualizaciones en version.txt.
 ///
@@ -59,7 +68,7 @@ impl fmt::Display for UpdateError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             UpdateError::Network(detail) => write!(f, "red: {detail}"),
-            UpdateError::BadManifest(detail) => write!(f, "manifiesto invalido: {detail}"),
+            UpdateError::BadManifest(detail) => write!(f, "manifiesto inválido: {detail}"),
             UpdateError::BadHash { expected, got } => {
                 write!(f, "hash no coincide: esperado {expected}, obtenido {got}")
             }
@@ -100,8 +109,10 @@ pub fn parse_manifest(text: &str) -> Result<UpdateManifest, UpdateError> {
         if line.is_empty() || line.starts_with('#') {
             continue;
         }
+        // Una linea con contenido y sin = es un manifiesto roto: ignorarla en silencio
+        // deja al usuario con un "falta version" que no dice donde esta el problema.
         let Some((key, value)) = line.split_once('=') else {
-            continue;
+            return Err(UpdateError::BadManifest(format!("línea sin signo igual: {line}")));
         };
         let key = key.trim().to_ascii_lowercase();
         let value = value.trim();
@@ -118,12 +129,12 @@ pub fn parse_manifest(text: &str) -> Result<UpdateManifest, UpdateError> {
     }
 
     let version =
-        version.filter(|v| !v.is_empty()).ok_or_else(|| UpdateError::BadManifest("falta version".to_owned()))?;
+        version.filter(|v| !v.is_empty()).ok_or_else(|| UpdateError::BadManifest("falta versión".to_owned()))?;
     let url = url.filter(|v| !v.is_empty()).ok_or_else(|| UpdateError::BadManifest("falta url".to_owned()))?;
     let sha256 = sha256.filter(|v| !v.is_empty()).ok_or_else(|| UpdateError::BadManifest("falta sha256".to_owned()))?;
     if sha256.len() != 64 || !sha256.bytes().all(|b| b.is_ascii_hexdigit()) {
         return Err(UpdateError::BadManifest(format!(
-            "sha256 invalido: se esperaban 64 caracteres hexadecimales, hay {}",
+            "sha256 inválido: se esperaban 64 caracteres hexadecimales, hay {}",
             sha256.len()
         )));
     }
@@ -157,10 +168,76 @@ pub fn compare_versions(a: &str, b: &str) -> Ordering {
         }
     }
     match (a_pre, b_pre) {
-        (Some(left), Some(right)) => left.cmp(right),
+        (Some(left), Some(right)) => compare_pre(left, right),
         (Some(_), None) => Ordering::Less,
         (None, Some(_)) => Ordering::Greater,
         (None, None) => Ordering::Equal,
+    }
+}
+
+/// Compara el sufijo de prelanzamiento por segmentos separados por punto: el numero se
+/// compara como numero ("rc10" es mayor que "rc9") y el texto como texto.
+fn compare_pre(a: &str, b: &str) -> Ordering {
+    let left: Vec<&str> = a.split('.').collect();
+    let right: Vec<&str> = b.split('.').collect();
+    for i in 0..left.len().max(right.len()) {
+        let x = left.get(i).copied().unwrap_or("");
+        let y = right.get(i).copied().unwrap_or("");
+        let order = match (x.parse::<u64>(), y.parse::<u64>()) {
+            (Ok(x), Ok(y)) => x.cmp(&y),
+            _ => compare_alnum(x, y),
+        };
+        if order != Ordering::Equal {
+            return order;
+        }
+    }
+    Ordering::Equal
+}
+
+/// Compara dos sufijos caracter por caracter. Cuando los dos lados estan en un tramo de
+/// digitos, compara el numero completo: "rc10" es mayor que "rc9", cosa que el orden de
+/// texto invierte.
+fn compare_alnum(a: &str, b: &str) -> Ordering {
+    let mut left = a.chars().peekable();
+    let mut right = b.chars().peekable();
+    loop {
+        match (left.peek().copied(), right.peek().copied()) {
+            (None, None) => return Ordering::Equal,
+            (None, Some(_)) => return Ordering::Less,
+            (Some(_), None) => return Ordering::Greater,
+            (Some(x), Some(y)) if x.is_ascii_digit() && y.is_ascii_digit() => {
+                let mut xs = String::new();
+                while let Some(c) = left.peek().copied() {
+                    if !c.is_ascii_digit() {
+                        break;
+                    }
+                    xs.push(c);
+                    left.next();
+                }
+                let mut ys = String::new();
+                while let Some(c) = right.peek().copied() {
+                    if !c.is_ascii_digit() {
+                        break;
+                    }
+                    ys.push(c);
+                    right.next();
+                }
+                let order = match (xs.parse::<u64>(), ys.parse::<u64>()) {
+                    (Ok(x), Ok(y)) => x.cmp(&y),
+                    _ => xs.cmp(&ys),
+                };
+                if order != Ordering::Equal {
+                    return order;
+                }
+            }
+            (Some(x), Some(y)) => {
+                if x != y {
+                    return x.cmp(&y);
+                }
+                left.next();
+                right.next();
+            }
+        }
     }
 }
 
@@ -193,7 +270,27 @@ pub fn fetch(url: &str) -> Result<Vec<u8>, UpdateError> {
     if !is_http(url) {
         return Err(UpdateError::Network(format!("esquema no permitido: solo http o https ({url})")));
     }
-    download(url)
+    download_with_timeout(url, DOWNLOAD_TIMEOUT)
+}
+
+/// Corre la descarga en un hilo y abandona a los DOWNLOAD_TIMEOUT si no responde.
+///
+/// El hilo no se puede matar; si el servidor deja la conexion abierta sin datos, queda
+/// vivo hasta que el sistema cierre el socket. Lo que se corta es la espera de la app,
+/// que es lo que el usuario ve como "no responde".
+fn download_with_timeout(url: &str, timeout: Duration) -> Result<Vec<u8>, UpdateError> {
+    let (tx, rx) = mpsc::channel();
+    let target = url.to_owned();
+    std::thread::spawn(move || {
+        drop(tx.send(download(&target)));
+    });
+    match rx.recv_timeout(timeout) {
+        Ok(result) => result,
+        Err(_) => Err(UpdateError::Network(format!(
+            "la descarga no respondió en {} segundos",
+            timeout.as_secs()
+        ))),
+    }
 }
 
 /// Si url empieza con un esquema http o https, sin distinguir mayusculas.
@@ -262,6 +359,33 @@ pub fn check_for_update(current: &str, manifest_url: &str) -> Result<Option<Upda
 /// no coincide, devuelve UpdateError::BadHash antes de escribir el zip o ejecutar el script:
 /// la instalacion queda intacta.
 pub fn apply(manifest: &UpdateManifest, app_dir: &Path, exe: &str, restart: bool) -> Result<(), UpdateError> {
+    prepare(manifest, app_dir, exe, restart, None)
+}
+
+/// Igual que apply, pero el script espera a que ESTE proceso termine antes de reemplazar
+/// el exe y relanzarlo. Devuelve en cuanto el script arranca.
+///
+/// Es la forma correcta de actualizar desde la propia app: Windows no deja reemplazar un
+/// exe en ejecucion, y lanzar el nuevo sin cerrar el viejo deja dos copias abiertas. La
+/// app tiene que cerrarse despues de recibir Ok; si no, el script espera y avisa.
+pub fn apply_and_exit(
+    manifest: &UpdateManifest,
+    app_dir: &Path,
+    exe: &str,
+    restart: bool,
+) -> Result<(), UpdateError> {
+    prepare(manifest, app_dir, exe, restart, Some(std::process::id()))
+}
+
+/// Descarga, verifica el hash y lanza el script. Con wait_pid el script espera a ese
+/// proceso y la llamada no espera al script.
+fn prepare(
+    manifest: &UpdateManifest,
+    app_dir: &Path,
+    exe: &str,
+    restart: bool,
+    wait_pid: Option<u32>,
+) -> Result<(), UpdateError> {
     let source = manifest.url.trim();
     let bytes = if is_http(source) {
         fetch(source)?
@@ -305,6 +429,9 @@ pub fn apply(manifest: &UpdateManifest, app_dir: &Path, exe: &str, restart: bool
     if restart {
         command.arg("-Restart");
     }
+    if let Some(pid) = wait_pid {
+        command.arg("-WaitPid").arg(pid.to_string());
+    }
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -312,11 +439,35 @@ pub fn apply(manifest: &UpdateManifest, app_dir: &Path, exe: &str, restart: bool
         command.creation_flags(0x0800_0000);
     }
 
-    let output = match command.output() {
-        Ok(output) => output,
-        Err(error) => {
+    if wait_pid.is_some() {
+        // Desprendido: el script espera a que este proceso muera. Esperarlo seria un
+        // abrazo mortal, porque el proceso no muere hasta que apply_and_exit retorna.
+        return match command.spawn() {
+            Ok(_) => Ok(()),
+            Err(error) => {
+                drop(std::fs::remove_file(&zip));
+                Err(UpdateError::Io(format!("no se pudo ejecutar powershell: {error}")))
+            }
+        };
+    }
+
+    // Bloqueante con tope: si el script se cuelga, la app no queda esperando para siempre.
+    let (tx, rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        drop(tx.send(command.output()));
+    });
+    let output = match rx.recv_timeout(SCRIPT_TIMEOUT) {
+        Ok(Ok(output)) => output,
+        Ok(Err(error)) => {
             drop(std::fs::remove_file(&zip));
             return Err(UpdateError::Io(format!("no se pudo ejecutar powershell: {error}")));
+        }
+        Err(_) => {
+            drop(std::fs::remove_file(&zip));
+            return Err(UpdateError::Network(format!(
+                "el script de actualización no terminó en {} segundos",
+                SCRIPT_TIMEOUT.as_secs()
+            )));
         }
     };
     drop(std::fs::remove_file(&zip));
@@ -426,7 +577,7 @@ impl UpdateNotice {
                 Actions::Available { later: !manifest.mandatory },
             ),
             UpdateState::Installing => {
-                ("Instalando actualizacion...".to_owned(), String::new(), c.info, false, Actions::None)
+                ("Instalando actualización…".to_owned(), String::new(), c.info, false, Actions::None)
             }
             UpdateState::Failed(error) => {
                 ("No se pudo actualizar".to_owned(), error.clone(), c.danger, true, Actions::Retry)
@@ -534,6 +685,21 @@ mod tests {
             notes: "Corrige el cierre al imprimir tickets largos.".to_owned(),
             mandatory: false,
         }
+    }
+
+    #[test]
+    fn una_linea_sin_igual_es_un_manifiesto_roto() {
+        let texto = "version=1.0.0\nurl=https://e/a.zip\nsha256=1111111111111111111111111111111111111111111111111111111111111111\nbasura\n";
+        assert!(matches!(parse_manifest(texto), Err(UpdateError::BadManifest(_))));
+    }
+
+    #[test]
+    fn el_sufijo_de_prelanzamiento_compara_por_numero() {
+        assert!(is_newer("1.0.0-rc9", "1.0.0-rc10"));
+        assert!(is_newer("1.0.0-beta.2", "1.0.0-beta.10"));
+        // Una version con sufijo es menor que la misma sin sufijo.
+        assert!(is_newer("1.0.0-beta", "1.0.0"));
+        assert!(!is_newer("1.0.0", "1.0.0-beta"));
     }
 
     #[test]

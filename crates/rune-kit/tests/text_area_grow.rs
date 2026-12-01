@@ -32,7 +32,9 @@ fn key(rt: &mut Runtime<S>, key: Key, mods: Mods) {
 
 #[test]
 fn auto_grow_fits_lines_springs_and_then_scrolls() {
-    let line = 17.5;
+    // La altura sale de la misma regla que usa TextArea (1,35 por el cuerpo, redondeado):
+    // un 17,5 fijo se quedo viejo cuando el kit cambio de cuerpo.
+    let line = (Kit::neutral(true).ty.ui.size * 1.35).round();
     let mut draft = TextEdit::new("");
     draft.focused = true;
     let mut rt = Runtime::new(S { draft, sent: 0 }, view, (400.0, 400.0), Env::new(true, 2.0));

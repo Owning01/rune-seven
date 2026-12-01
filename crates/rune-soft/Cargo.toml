@@ -15,6 +15,27 @@ windows-sys = { version = "0.59", features = [
     "Win32_Graphics_Gdi",
     "Win32_UI_WindowsAndMessaging",
 ] }
+# Solo con la feature `d3d11`: sin ella el crate no arrastra la crate `windows` ni una linea de
+# D3D11, y un build de CPU queda igual que antes.
+windows = { version = "0.62", optional = true, features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_Graphics_Direct3D",
+    "Win32_Graphics_Direct3D11",
+    "Win32_Graphics_Dxgi",
+    "Win32_Graphics_Dxgi_Common",
+    "Win32_System_LibraryLoader",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[features]
+# Pintor D3D11 para equipos de Windows 7 con GPU. `d3d11.dll` y `dxgi.dll` estan en Windows 7
+# RTM, asi que el exe arranca igual en una maquina sin GPU: la deteccion corre y cae a CPU.
+d3d11 = ["dep:windows"]
+
+[[example]]
+name = "d3d11_clear"
+required-features = ["d3d11"]
 
 [lints]
 workspace = true

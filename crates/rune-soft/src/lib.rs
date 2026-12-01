@@ -15,6 +15,8 @@ mod lut;
 mod raster;
 #[cfg(target_os = "windows")]
 mod gdi;
+#[cfg(all(target_os = "windows", feature = "d3d11"))]
+pub mod d3d11;
 
 pub use clip::{NO_CLIP, clip_alpha, clip_bounds, ramp, sd_continuous, sd_rounded, unpack_clip_radii};
 pub use damage::DamageTracker;

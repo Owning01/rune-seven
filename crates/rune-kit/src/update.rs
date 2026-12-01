@@ -248,17 +248,13 @@ fn download(_url: &str) -> Result<Vec<u8>, UpdateError> {
 }
 
 /// Comprueba si hay una version nueva. Devuelve None si la publicada es la misma o vieja.
-pub fn check(current: &str, manifest_url: &str) -> Result<Option<UpdateManifest>, UpdateError> {
+pub fn check_for_update(current: &str, manifest_url: &str) -> Result<Option<UpdateManifest>, UpdateError> {
     let bytes = fetch(manifest_url)?;
     let text =
         String::from_utf8(bytes).map_err(|_| UpdateError::BadManifest("el manifiesto no es UTF-8".to_owned()))?;
     let manifest = parse_manifest(&text)?;
     Ok(is_newer(current, &manifest.version).then_some(manifest))
 }
-
-/// Alias de [check] para la raiz del crate: alli `license::check` tambien se reexporta y el
-/// nombre corto queda ambiguo. Las apps llaman a esta version para comprobar actualizaciones.
-pub use self::check as check_update;
 
 /// Verifica el zip, lo guarda en %TEMP% y lanza scripts/update.ps1.
 ///
@@ -423,7 +419,7 @@ impl UpdateNotice {
                 ("Buscando actualizaciones...".to_owned(), String::new(), c.info, false, Actions::None)
             }
             UpdateState::Available(manifest) => (
-                format!("Version {} disponible", manifest.version),
+                format!("Versión {} disponible", manifest.version),
                 manifest.notes.clone(),
                 c.info,
                 false,
@@ -496,7 +492,7 @@ impl UpdateNotice {
                 let install = Button::primary("Instalar").control_size(ControlSize::Small).build(k);
                 buttons = buttons.child(acts_install.apply(install, true).key("update-install"));
                 if later {
-                    let dismiss = Button::ghost("Despues").control_size(ControlSize::Small).build(k);
+                    let dismiss = Button::ghost("Después").control_size(ControlSize::Small).build(k);
                     buttons = buttons.child(acts_later.apply(dismiss, true).key("update-later"));
                 }
             }
@@ -505,7 +501,7 @@ impl UpdateNotice {
                 // superficie de contraste (negro en claro, blanco en oscuro).
                 let retry = Button::contrast("Reintentar").control_size(ControlSize::Small).build(k);
                 buttons = buttons.child(acts_check.apply(retry, true).key("update-install"));
-                let dismiss = Button::ghost("Despues").control_size(ControlSize::Small).build(k);
+                let dismiss = Button::ghost("Después").control_size(ControlSize::Small).build(k);
                 buttons = buttons.child(acts_later.apply(dismiss, true).key("update-later"));
             }
             Actions::None => {}

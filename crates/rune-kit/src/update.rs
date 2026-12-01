@@ -568,6 +568,34 @@ pub fn cleanup_stale_exe(app_dir: impl AsRef<Path>) -> usize {
     removed
 }
 
+/// Traduce los HRESULT de urlmon/WinINet que aparecen en la practica.
+///
+/// El hex se sigue mostrando al final: sirve para buscar el caso raro, pero el texto es lo
+/// que el usuario entiende.
+fn explain_hresult(code: i32) -> &'static str {
+    match code as u32 {
+        0x8007_0005 => "no hay permiso para escribir en la carpeta de la app (¿está en Program Files?)",
+        0x8007_0003 => "no se encontró la carpeta donde bajar el paquete",
+        0x8007_0070 => "no hay espacio en disco para el paquete",
+        0x800C_0002 => "la URL del manifiesto no es válida",
+        0x800C_0004 | 0x800C_0005 => "no se pudo conectar con el servidor",
+        0x800C_0006 => "el servidor respondió que el archivo no existe",
+        0x800C_0008 => "la descarga se cortó",
+        0x800C_0009 => "el servidor pide usuario y contraseña",
+        0x800C_000B => "el servidor no respondió a tiempo",
+        0x800C_000D => "el servidor no habla un protocolo conocido",
+        0x800C_000E => "la conexión no es segura (TLS) o el certificado no es válido",
+        0x800C_0014 => "el servidor redirigió a una dirección que no se pudo seguir",
+        12002 => "el servidor no respondió a tiempo",
+        12006 => "el servidor cortó la conexión",
+        12007 => "no se pudo resolver el nombre del servidor (DNS)",
+        12029 => "no se pudo conectar con el servidor",
+        12030 => "la conexión se interrumpió",
+        12031 => "la conexión se cerró sin respuesta",
+        _ => "la descarga falló",
+    }
+}
+
 /// Corre la descarga en un hilo y abandona a los DOWNLOAD_TIMEOUT si no responde.
 ///
 /// El hilo no se puede matar; si el servidor deja la conexion abierta sin datos, queda
@@ -618,12 +646,19 @@ fn urlmon_to_file(url: &str, path: &Path) -> Result<u64, UpdateError> {
     };
     if result < 0 {
         drop(std::fs::remove_file(path));
-        return Err(UpdateError::Network(format!("URLDownloadToFileW falló con 0x{:08X}", result as u32)));
+        // urlmon devuelve un HRESULT: el hex solo no le dice nada al usuario final.
+        return Err(UpdateError::Network(format!("{} (0x{:08X})", explain_hresult(result), result as u32)));
     }
+    // urlmon puede devolver exito y no dejar archivo cuando la carpeta no se puede escribir
+    // (por ejemplo, una app en Program Files sin elevacion): se dice eso en vez del error
+    // crudo del sistema.
     let size = std::fs::metadata(path)
         .map_err(|error| {
             drop(std::fs::remove_file(path));
-            UpdateError::Io(format!("no se pudo leer {}: {error}", path.display()))
+            UpdateError::Io(format!(
+                "no se pudo escribir el paquete en {}: urlmon no creó el archivo ({error}). Si la app está en Program Files, necesita permisos de administrador",
+                path.display()
+            ))
         })?
         .len();
     if size > MAX_BYTES {
@@ -1332,6 +1367,13 @@ mod tests {
         drop(fs::remove_dir_all(&dir));
         fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[test]
+    fn los_errores_de_descarga_se_explican_en_castellano() {
+        assert!(explain_hresult(0x8007_0005u32 as i32).contains("Program Files"));
+        assert!(explain_hresult(0x800C_0006u32 as i32).contains("no existe"));
+        assert!(!explain_hresult(0x800C_9999u32 as i32).contains("0x"));
     }
 
     #[test]

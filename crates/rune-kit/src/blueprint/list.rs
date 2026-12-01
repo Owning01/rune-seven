@@ -99,40 +99,47 @@ pub fn view(state: &AppState, entity: usize, k: &Kit, layers: &mut Vec<El>) -> E
 
     let table = build_table(state, entity, k);
 
-    let footer = row()
-        .key("bp-footer")
-        .w_full()
-        .gap(8.0)
-        .px(14.0)
-        .py(8.0)
-        .center_y()
-        .child(
-            text(state.page_summary(entity))
-                .key("bp-count")
-                .font(k.ty.caption())
-                .color(k.c.text_faint)
-                .grow(1.0),
-        )
-        .child(
-            Button::ghost("‹")
-                .disabled(data.page == 0)
-                .on_press(move |s: &mut AppState| {
-                    s.tables[entity].page = s.tables[entity].page.saturating_sub(1);
-                    s.reset_selection();
-                })
-                .build(k)
-                .key("bp-prev"),
-        )
-        .child(
-            Button::ghost("›")
-                .disabled(!state.has_next_page(entity))
-                .on_press(move |s: &mut AppState| {
-                    s.tables[entity].page += 1;
-                    s.reset_selection();
-                })
-                .build(k)
-                .key("bp-next"),
-        );
+    // El pie solo aparece cuando hay paginas que recorrer: con una sola, el conteo de la barra
+    // ya dice cuantas filas hay y las flechas no llevarian a ningun lado. En su lugar queda una
+    // franja vacia que separa la tabla del borde.
+    let footer = if state.page_count(entity) > 1 {
+        row()
+            .key("bp-footer")
+            .w_full()
+            .gap(8.0)
+            .px(14.0)
+            .py(8.0)
+            .center_y()
+            .child(
+                text(state.page_summary(entity))
+                    .key("bp-page")
+                    .font(k.ty.caption())
+                    .color(k.c.text_faint)
+                    .grow(1.0),
+            )
+            .child(
+                Button::ghost("‹")
+                    .disabled(data.page == 0)
+                    .on_press(move |s: &mut AppState| {
+                        s.tables[entity].page = s.tables[entity].page.saturating_sub(1);
+                        s.reset_selection();
+                    })
+                    .build(k)
+                    .key("bp-prev"),
+            )
+            .child(
+                Button::ghost("›")
+                    .disabled(!state.has_next_page(entity))
+                    .on_press(move |s: &mut AppState| {
+                        s.tables[entity].page += 1;
+                        s.reset_selection();
+                    })
+                    .build(k)
+                    .key("bp-next"),
+            )
+    } else {
+        row().key("bp-footer").w_full().h(16.0)
+    };
 
     if let Some(row) = state.delete_target {
         confirm_delete(state, entity, row, k, layers);

@@ -307,3 +307,55 @@ fn el_dashboard_suma_los_importes_de_la_tabla() {
     rt.state.page = 0;
     drop(std::fs::remove_dir_all(&dir));
 }
+
+#[test]
+fn una_fila_se_nombra_en_singular_y_page_size_cero_no_pagina() {
+    let dir = temp_dir("todas");
+    let blueprint = Box::leak(Box::new(
+        Blueprint::new("Lista corta", (900.0, 600.0))
+            .app_key("todas-bp")
+            .entity(
+                Entity::new("turnos", "Turnos", "Turno")
+                    .field(EntityField::text("quien", "Quién").required())
+                    .page_size(0)
+                    .sample(&[&["Ana"], &["Beto"], &["Carla"], &["Dani"], &["Eva"]]),
+            )
+            .screen(Screen::list("turnos")),
+    ));
+    let mut state = AppState::open(blueprint, Some(dir.clone()));
+
+    assert_eq!(state.page_count(0), 1, "page_size 0 es una sola pagina");
+    assert_eq!(state.visible_page_len(), 5, "la pagina muestra todas las filas");
+    assert_eq!(state.page_start(), 0);
+    assert!(!state.has_next_page(0), "sin paginas no hay siguiente");
+    assert_eq!(state.page_summary(0), "5 filas");
+    assert_eq!(state.count_label(0), "5 turnos");
+
+    state.tables[0].rows.truncate(1);
+    state.refresh(0);
+    assert_eq!(state.count_label(0), "1 turno", "una sola fila va en singular");
+
+    drop(std::fs::remove_dir_all(&dir));
+}
+
+#[test]
+fn cambiar_de_pantalla_cierra_el_formulario_y_la_seleccion() {
+    let dir = temp_dir("goto");
+    let mut state = state_in(&dir);
+
+    state.start_new(0);
+    assert!(state.form.is_some(), "el alta esta abierta");
+    state.tables[0].selected = Some(0);
+
+    state.go_to(1);
+    assert_eq!(state.page, 1);
+    assert!(state.form.is_none(), "el formulario de la pantalla anterior no sigue abierto");
+    assert!(state.tables[0].selected.is_none(), "la seleccion no viaja entre pantallas");
+
+    state.go_to(1);
+    assert_eq!(state.page, 1, "ir a la pantalla en la que ya estas no cambia nada");
+    state.go_to(9);
+    assert_eq!(state.page, 1, "una pantalla que no existe se ignora");
+
+    drop(std::fs::remove_dir_all(&dir));
+}

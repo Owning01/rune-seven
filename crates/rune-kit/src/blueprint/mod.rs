@@ -24,7 +24,7 @@ use std::sync::OnceLock;
 use rune::{App, AppSpec, Cx, El, KeyEvent, TextEdit, Tx, WindowOptions, col, row, text};
 
 use crate::{
-    Autoupdate, Kit, Sidebar, SidebarHeader, SidebarRow, SidebarSection, SortDir, StatusBar, Store, TableState,
+    Autoupdate, Kit, Sidebar, SidebarHeader, SidebarRow, SortDir, StatusBar, Store, TableState,
     UpdateStage, UpdateState, WindowTitlebar, root,
 };
 
@@ -203,7 +203,11 @@ impl AppState {
                 "--dark" => self.dark = true,
                 "--new" => {
                     if let Some(entity) = self.first_list_entity() {
-                        self.page = self.blueprint.screens.iter().position(|s| s.key() == self.blueprint.entities[entity].key).unwrap_or(0);
+                        if let Some(page) =
+                            self.blueprint.screens.iter().position(|s| s.key() == self.blueprint.entities[entity].key)
+                        {
+                            self.go_to(page);
+                        }
                         self.start_new(entity);
                     }
                 }
@@ -211,8 +215,7 @@ impl AppState {
                     if let Some(value) = args.get(index + 1) {
                         index += 1;
                         if let Some(page) = self.page_from(value) {
-                            self.page = page;
-                            self.notice.clear();
+                            self.go_to(page);
                         }
                     }
                 }
@@ -220,7 +223,7 @@ impl AppState {
                     if let Some(value) = other.strip_prefix("--page=")
                         && let Some(page) = self.page_from(value)
                     {
-                        self.page = page;
+                        self.go_to(page);
                     }
                 }
             }
@@ -319,8 +322,8 @@ impl AppState {
             });
         }
 
-        let size = spec.page_size.max(1);
-        let pages = visible.len().div_ceil(size).max(1);
+        let size = spec.page_size;
+        let pages = if size == 0 { 1 } else { visible.len().div_ceil(size).max(1) };
         if self.tables[entity].page >= pages {
             self.tables[entity].page = pages - 1;
         }
@@ -346,45 +349,63 @@ impl AppState {
         }
     }
 
-    /// Primera fila visible de la pagina actual.
+    /// Primera fila visible de la pagina actual. Con `page_size` 0, todas las filas son la pagina.
     pub fn page_start(&self) -> usize {
         match self.current_entity() {
-            Some(entity) => self.tables[entity].page * self.blueprint.entities[entity].page_size.max(1),
+            Some(entity) => self.tables[entity].page * self.blueprint.entities[entity].page_size,
             None => 0,
         }
     }
 
     /// Cuantas filas tiene la pagina actual.
     pub fn visible_page_len(&self) -> usize {
-        match self.current_entity() {
-            Some(entity) => {
-                let data = &self.tables[entity];
-                let size = self.blueprint.entities[entity].page_size.max(1);
-                data.visible.len().saturating_sub(data.page * size).min(size)
-            }
-            None => 0,
+        let Some(entity) = self.current_entity() else {
+            return 0;
+        };
+        let size = self.blueprint.entities[entity].page_size;
+        let data = &self.tables[entity];
+        if size == 0 {
+            data.visible.len()
+        } else {
+            data.visible.len().saturating_sub(data.page * size).min(size)
         }
     }
 
+    /// Cuantas paginas tiene la entidad con el filtro actual. `page_size` 0 es una sola.
+    pub fn page_count(&self, entity: usize) -> usize {
+        let size = self.blueprint.entities[entity].page_size;
+        if size == 0 {
+            1
+        } else {
+            self.tables[entity].visible.len().div_ceil(size).max(1)
+        }
+    }
+
+    /// "1–100 de 234 · página 1 de 3". Con una sola pagina no se nombra la pagina.
     pub fn page_summary(&self, entity: usize) -> String {
         let data = &self.tables[entity];
         let total = data.visible.len();
         if total == 0 {
             return "Sin filas".to_owned();
         }
-        let size = self.blueprint.entities[entity].page_size.max(1);
+        let pages = self.page_count(entity);
+        let size = self.blueprint.entities[entity].page_size;
+        if pages == 1 {
+            return format!("{total} filas");
+        }
         let start = data.page * size + 1;
         let end = (data.page * size + size).min(total);
-        let pages = total.div_ceil(size).max(1);
         format!("{start}–{end} de {total} · página {} de {pages}", data.page + 1)
     }
 
     /// "3 facturas" sin filtro, "2 de 3" cuando la busqueda deja menos.
     pub fn count_label(&self, entity: usize) -> String {
         let data = &self.tables[entity];
-        let title = self.blueprint.entities[entity].title.to_lowercase();
+        let spec = &self.blueprint.entities[entity];
+        let title = spec.title.to_lowercase();
         if data.search.text.trim().is_empty() {
-            format!("{} {title}", data.rows.len())
+            let noun = if data.rows.len() == 1 { spec.singular.to_lowercase() } else { title };
+            format!("{} {noun}", data.rows.len())
         } else {
             format!("{} de {} · {title}", data.visible.len(), data.rows.len())
         }
@@ -392,14 +413,30 @@ impl AppState {
 
     pub fn has_next_page(&self, entity: usize) -> bool {
         let data = &self.tables[entity];
-        let size = self.blueprint.entities[entity].page_size.max(1);
-        (data.page + 1) * size < data.visible.len()
+        let size = self.blueprint.entities[entity].page_size;
+        size > 0 && (data.page + 1) * size < data.visible.len()
     }
 
     pub fn reset_selection(&mut self) {
         self.table.clear_selection();
         if let Some(entity) = self.current_entity() {
             self.tables[entity].selected = None;
+        }
+    }
+
+    /// Cambia de pantalla y deja limpio el estado de la anterior: sin formulario abierto, sin
+    /// confirmacion pendiente y con la tabla nueva. La seleccion no viaja entre pantallas.
+    pub fn go_to(&mut self, page: usize) {
+        if page == self.page || page >= self.blueprint.screens.len() {
+            return;
+        }
+        self.page = page;
+        self.notice.clear();
+        self.form = None;
+        self.delete_target = None;
+        self.table = TableState::new().key("bp-table");
+        for data in &mut self.tables {
+            data.selected = None;
         }
     }
 
@@ -689,14 +726,7 @@ impl AppState {
         for (index, screen) in self.blueprint.screens.iter().enumerate() {
             let mut item = SidebarRow::new(self.blueprint.screen_title(index))
                 .selected(index == self.page)
-                .on_select(move |s: &mut AppState, _: &mut Tx| {
-                    if s.page != index {
-                        s.page = index;
-                        s.notice.clear();
-                        s.reset_selection();
-                        s.table = TableState::new().key("bp-table");
-                    }
-                });
+                .on_select(move |s: &mut AppState, _: &mut Tx| s.go_to(index));
             if let Some(icon) = screen.icon() {
                 item = item.icon(icon);
             }

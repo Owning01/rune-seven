@@ -376,3 +376,7 @@ mod csv;
 pub use auth::*;
 pub use crud::*;
 pub use csv::*;
+
+mod update;
+
+pub use update::*;

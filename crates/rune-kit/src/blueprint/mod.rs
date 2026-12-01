@@ -124,6 +124,8 @@ pub struct AppState {
     pub blueprint: &'static Blueprint,
     pub page: usize,
     pub dark: bool,
+    /// La paleta que tiñe el kit, ya resuelta. `--palette` la cambia al arrancar.
+    pub palette: Option<&'static crate::palettes::GradientPalette>,
     pub notice: String,
     /// Aviso fijo arriba: datos recuperados, error de guardado, blueprint invalido.
     pub banner: Option<(Tone, String)>,
@@ -158,6 +160,7 @@ impl AppState {
             blueprint,
             page: 0,
             dark: blueprint.dark,
+            palette: blueprint.palette.and_then(crate::palettes::by_key),
             notice: String::new(),
             banner: None,
             problems: blueprint.check(),
@@ -201,6 +204,12 @@ impl AppState {
         while index < args.len() {
             match args[index].as_str() {
                 "--dark" => self.dark = true,
+                "--palette" => {
+                    if let Some(value) = args.get(index + 1) {
+                        index += 1;
+                        self.palette = crate::palettes::by_key(value);
+                    }
+                }
                 "--new" => {
                     if let Some(entity) = self.first_list_entity() {
                         if let Some(page) =
@@ -224,6 +233,9 @@ impl AppState {
                         && let Some(page) = self.page_from(value)
                     {
                         self.go_to(page);
+                    }
+                    if let Some(value) = other.strip_prefix("--palette=") {
+                        self.palette = crate::palettes::by_key(value);
                     }
                 }
             }
@@ -647,9 +659,16 @@ impl AppState {
     }
 
     fn render(&self) -> El {
-        let k = match self.blueprint.style {
-            BlueprintStyle::Modern => Kit::modern_with_accent(self.dark, self.blueprint.accent),
-            BlueprintStyle::Win7 => Kit::win7_with_accent(self.dark, self.blueprint.accent),
+        // Una paleta manda sobre el estilo y el acento: trae su fondo, su tinta y su acento, y su
+        // propio modo claro u oscuro. Forzar --dark sobre una paleta clara daria texto claro
+        // sobre fondo claro, asi que no se intenta.
+        let k = match self.palette {
+            Some(palette) => palette.kit(),
+            None => match self.blueprint.style {
+                BlueprintStyle::Vercel => Kit::vercel(self.dark),
+                BlueprintStyle::Modern => Kit::modern_with_accent(self.dark, self.blueprint.accent),
+                BlueprintStyle::Win7 => Kit::win7_with_accent(self.dark, self.blueprint.accent),
+            },
         };
         let mut layers: Vec<El> = Vec::new();
 

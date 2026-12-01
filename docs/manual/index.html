@@ -1006,6 +1006,17 @@ pub fn app() -&gt; Blueprint {
   <tr><td><code>.feminine()</code></td><td>"Nueva factura" y "Factura agregada" en vez de "Nuevo factura".</td></tr>
   </tbody></table></div>
 
+  <h3>Estilo y color</h3>
+  <div class="tscroll"><table><thead><tr><th>Método</th><th>Qué hace</th></tr></thead><tbody>
+  <tr><td><code>.style(BlueprintStyle::Modern)</code></td><td>Componentes de 2026, el default.</td></tr>
+  <tr><td><code>.style(BlueprintStyle::Win7)</code></td><td>Fidelidad Windows 7: bordes rectos y grises del sistema.</td></tr>
+  <tr><td><code>.style(BlueprintStyle::Vercel)</code></td><td>Negro y blanco, bordes de un punto, radios chicos, sin brillo ni sombras.</td></tr>
+  <tr><td><code>.accent(Win7Accent::Emerald)</code></td><td>El acento del kit cuando no hay paleta.</td></tr>
+  <tr><td><code>.palette("kyoto-dusk")</code></td><td>Una de las 19 paletas: trae fondo, tinta y acento, y su propio modo claro u oscuro. Manda sobre <code>style</code>, <code>accent</code> y <code>dark</code>.</td></tr>
+  <tr><td><code>.dark(true)</code></td><td>Arranca oscuro; se ignora cuando hay paleta.</td></tr>
+  </tbody></table></div>
+  <p>Claves: <code>indigo-hour</code>, <code>cedar-smoke</code>, <code>moon-haze</code>, <code>kyoto-dusk</code>, <code>harbor-dawn</code>, <code>moss-light</code>, <code>yuzu-grove</code>, <code>aurora-field</code>, <code>sage-horizon</code>, <code>kelp-forest</code>, <code>low-tide</code>, <code>snow-country</code>, <code>lantern-dusk</code>, <code>tottori-dunes</code>, <code>autumn-ridge</code>, <code>persimmon-haze</code>, <code>plum-ember</code>, <code>shrine-gate</code> y <code>red-horizon</code>. El acento es la parada con más croma; en un degradado gris, el acento es la tinta. La tinta se elige por contraste: 4:1 contra el fondo, siempre.</p>
+
   <h3>Pantallas</h3>
   <div class="tscroll"><table><thead><tr><th>Pantalla</th><th>Qué trae</th></tr></thead><tbody>
   <tr><td><code>Screen::list("facturas")</code></td><td>Búsqueda sin acentos ni mayúsculas, orden por clic, paginación, alta/edición en diálogo, baja con confirmación y exportación a CSV.</td></tr>
@@ -1024,11 +1035,12 @@ pub fn app() -&gt; Blueprint {
 .\facturas.exe --snap snap\resumen.png --page resumen
 .\facturas.exe --snap snap\alta.png --new
 .\facturas.exe --snap snap\oscuro.png --dark
+.\facturas.exe --snap snap\kyoto.png --palette kyoto-dusk
 
 # Lo mismo por clave o por índice
 .\facturas.exe --snap snap\clientes.png --page clientes
 .\facturas.exe --snap snap\tercera.png --page 2</code></pre></figure>
-  <p><code>--page</code> acepta la clave de la pantalla, su título o el índice. <code>--new</code> abre el formulario de alta de la primera tabla. Con eso el agente revisa cada estado sin pedirle nada al usuario.</p>
+  <p><code>--page</code> acepta la clave de la pantalla, su título o el índice. <code>--new</code> abre el formulario de alta de la primera tabla. <code>--palette</code> toma la clave de una paleta y tiñe la app sin recompilar. Con eso el agente revisa cada estado sin pedirle nada al usuario.</p>
 
   <h3>Validación de la declaración</h3>
   <p><code>Blueprint::check()</code> devuelve los problemas con los nombres que escribió el agente: una pantalla que apunta a una entidad inexistente, una métrica con un campo que no existe, dos pantallas con la misma clave, un <code>sample</code> con menos valores que campos. La app arranca igual y muestra el aviso en una banda roja; un test lo convierte en error de compilación. No se inventa un resultado.</p>

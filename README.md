@@ -68,8 +68,20 @@ La regla es simple: **`win7-fast` para trabajar, `release` para entregar**. `dev
 | :--- | :--- | :--- |
 | `modern` (default) | `Kit::modern` / `Kit::modern_with_accent` | Estética 2026: superficies sin borde, una elevación, botones planos, chips tintados, tabla de 34 pt con la fuente del cuerpo, barra de título a la izquierda y escala 13 pt. |
 | `win7` | `Kit::win7` / `Kit::win7_with_accent` | Fidelidad Windows 7: hairlines, cromo Aero, chips llenos, tabla densa de 28 pt, título centrado con badge y escala 14 pt. |
+| `vercel` | `Kit::vercel` | Negro y blanco, bordes de un punto, radios de 6, sin brillo ni sombras. El botón primario es negro sólido. |
 
 El acento funciona igual en los dos estilos: `-Accent` reescribe el enum `Win7Accent` y el RGB del icono del exe.
+
+## Paletas
+
+`-Palette` (solo con `-Preset blueprint`) tiñe la app entera con uno de los 19 degradados de `rune_kit::palettes`. La paleta manda sobre el estilo, el acento y el modo claro/oscuro: trae su fondo, su tinta y su acento, y el contraste se resuelve solo (4:1 mínimo).
+
+```powershell
+.\scripts\new-win7-app.ps1 -Name kyoto -Preset blueprint -Palette kyoto-dusk
+.\scripts\new-win7-app.ps1 -Name limpia -Preset blueprint -Style vercel
+```
+
+En la app: `.palette("snow-country")`. Para ver otra sin recompilar: `facturas.exe --snap snap.png --palette red-horizon`. El acento es la parada con más croma; en un degradado gris, el acento es la tinta.
 
 ```powershell
 .\scripts\new-win7-app.ps1 -Name moderna -Preset dashboard                 # modern, default

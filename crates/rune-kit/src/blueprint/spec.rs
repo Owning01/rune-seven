@@ -27,6 +27,8 @@ pub enum BlueprintStyle {
     Modern,
     /// Fidelidad Windows 7: bordes rectos, grises del sistema.
     Win7,
+    /// Negro y blanco, bordes de un punto, radios chicos, sin brillo ni sombras.
+    Vercel,
 }
 
 /// Una app entera.
@@ -42,7 +44,10 @@ pub struct Blueprint {
     pub style: BlueprintStyle,
     /// Acento del kit.
     pub accent: Win7Accent,
-    /// Arranca en oscuro.
+    /// Paleta que tiñe el kit entero, por clave (`"kyoto-dusk"`). Manda sobre `accent` y `dark`:
+    /// la paleta trae su propio fondo, su tinta y su acento.
+    pub palette: Option<&'static str>,
+    /// Arranca en oscuro. Se ignora cuando hay paleta.
     pub dark: bool,
     /// Nombre de la carpeta de datos en `%APPDATA%`. Si esta vacio, usa el titulo.
     pub app_key: &'static str,
@@ -66,6 +71,7 @@ impl Blueprint {
             min_size: (760.0, 520.0),
             style: BlueprintStyle::Modern,
             accent: Win7Accent::Cobalt,
+            palette: None,
             dark: false,
             app_key: "",
             entities: Vec::new(),
@@ -88,6 +94,16 @@ impl Blueprint {
 
     pub fn dark(mut self, dark: bool) -> Self {
         self.dark = dark;
+        self
+    }
+
+    /// Tiñe la app con una de las paletas de `rune_kit::palettes`.
+    ///
+    /// ```ignore
+    /// Blueprint::new("Facturación", (1100.0, 700.0)).palette("kyoto-dusk")
+    /// ```
+    pub fn palette(mut self, key: &'static str) -> Self {
+        self.palette = Some(key);
         self
     }
 
@@ -155,6 +171,12 @@ impl Blueprint {
     /// escribio. Vacio quiere decir que la app se puede montar.
     pub fn check(&self) -> Vec<String> {
         let mut out = Vec::new();
+        if let Some(key) = self.palette
+            && crate::palettes::by_key(key).is_none()
+        {
+            let keys: Vec<&str> = crate::palettes::keys().collect();
+            out.push(format!("la paleta «{key}» no existe; las que hay: {}", keys.join(", ")));
+        }
         if self.title.trim().is_empty() {
             out.push("la app no tiene título".to_owned());
         }

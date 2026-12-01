@@ -50,6 +50,7 @@ pub mod notes;
 mod overlay;
 mod pagination;
 mod palette;
+pub mod palettes;
 mod persistence;
 pub mod popover;
 mod popup_list;

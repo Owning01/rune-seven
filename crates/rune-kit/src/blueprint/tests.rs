@@ -359,3 +359,29 @@ fn cambiar_de_pantalla_cierra_el_formulario_y_la_seleccion() {
 
     drop(std::fs::remove_dir_all(&dir));
 }
+
+#[test]
+fn una_paleta_tine_la_app_y_el_error_lista_las_que_hay() {
+    let dir = temp_dir("paleta");
+    let blueprint = Box::leak(Box::new(
+        Blueprint::new("Con paleta", (900.0, 600.0))
+            .app_key("paleta-bp")
+            .palette("kyoto-dusk")
+            .entity(Entity::new("cosas", "Cosas", "Cosa").field(EntityField::text("nombre", "Nombre")))
+            .screen(Screen::list("cosas")),
+    ));
+    let state = AppState::open(blueprint, Some(dir.clone()));
+    assert_eq!(state.palette.map(|p| p.key), Some("kyoto-dusk"), "la paleta queda resuelta");
+    assert!(state.problems.is_empty(), "{:?}", state.problems);
+    drop(std::fs::remove_dir_all(&dir));
+
+    let rota = Box::leak(Box::new(
+        Blueprint::new("Mala", (900.0, 600.0))
+            .palette("no-existe")
+            .entity(Entity::new("cosas", "Cosas", "Cosa").field(EntityField::text("nombre", "Nombre")))
+            .screen(Screen::list("cosas")),
+    ));
+    let problems = rota.check();
+    assert!(problems.iter().any(|p| p.contains("no-existe")), "nombra la que falta: {problems:?}");
+    assert!(problems.iter().any(|p| p.contains("kyoto-dusk")), "y lista las que hay: {problems:?}");
+}

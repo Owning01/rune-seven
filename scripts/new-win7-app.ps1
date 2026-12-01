@@ -50,8 +50,11 @@ param(
     [ValidateSet('cobalt', 'emerald', 'amber', 'crimson', 'slate', 'violet', 'teal')]
     [string]$Accent = 'cobalt',
 
-    [ValidateSet('modern', 'win7')]
+    [ValidateSet('modern', 'win7', 'vercel')]
     [string]$Style = 'modern',
+
+    # Una de las paletas de rune_kit::palettes: tiñe la app entera. Solo con -Preset blueprint.
+    [string]$Palette = '',
 
     [string]$Dest
 )
@@ -186,7 +189,7 @@ $mainText = [regex]::Replace($mainText, '(?m)^const ACCENT: Win7Accent = [^;]+;.
 # El ancla ^ (linea completa) evita tocar comentarios ni el enum.
 if ($Preset -eq 'blueprint') {
     $fromStyle = if ($Style -eq 'modern') { 'BlueprintStyle::Win7' } else { 'BlueprintStyle::Modern' }
-    $toStyle = if ($Style -eq 'modern') { 'BlueprintStyle::Modern' } else { 'BlueprintStyle::Win7' }
+    $toStyle = if ($Style -eq 'modern') { 'BlueprintStyle::Modern' } elseif ($Style -eq 'vercel') { 'BlueprintStyle::Vercel' } else { 'BlueprintStyle::Win7' }
     $mainText = [regex]::Replace($mainText, '(?m)^(\s*\.style\()' + [regex]::Escape($fromStyle) + '\)', '${1}' + $toStyle + ')')
 }
 else {
@@ -195,6 +198,25 @@ else {
     $kitPattern = '(?m)^(\s*)' + [regex]::Escape($fromKit) + '\('
     $kitReplacement = '${1}' + $toKit + '('
     $mainText = [regex]::Replace($mainText, $kitPattern, $kitReplacement)
+}
+# Paleta: una de las de rune_kit::palettes tiñe la app entera. Vive despues de .style(...)
+# porque pisa el estilo, el acento y el modo claro/oscuro.
+if ($Palette) {
+    if ($Preset -ne 'blueprint') {
+        throw "-Palette solo aplica a -Preset blueprint: los demas presets no son declarativos."
+    }
+    $Palettes = @(
+        'indigo-hour', 'cedar-smoke', 'moon-haze', 'kyoto-dusk', 'harbor-dawn',
+        'moss-light', 'yuzu-grove', 'aurora-field', 'sage-horizon', 'kelp-forest',
+        'low-tide', 'snow-country', 'lantern-dusk', 'tottori-dunes', 'autumn-ridge',
+        'persimmon-haze', 'plum-ember', 'shrine-gate', 'red-horizon'
+    )
+    if ($Palettes -notcontains $Palette) {
+        throw "Paleta desconocida '$Palette'. Las que hay: $($Palettes -join ', ')"
+    }
+    # Sin duplicar: una corrida anterior pudo dejar una.
+    $mainText = [regex]::Replace($mainText, '(?m)[ \t]*\r?\n[ \t]*\.palette\("[^"]*"\)', '')
+    $mainText = [regex]::Replace($mainText, '(?m)^(\s*\.style\(BlueprintStyle::\w+\))', ('${1}' + [Environment]::NewLine + '        .palette("' + $Palette + '")'))
 }
 [System.IO.File]::WriteAllText($mainPath, $mainText, $utf8)
 

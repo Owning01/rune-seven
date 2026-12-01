@@ -23,6 +23,7 @@ members = [
     "examples/preview-crud",
     "examples/preview-date",
     "examples/preview-palette",
+    "examples/preview-update",
 ]
 
 [workspace.package]

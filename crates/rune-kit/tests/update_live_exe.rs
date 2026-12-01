@@ -6,6 +6,8 @@
 //! eso cambiara, `install_exe` tendria que volver al camino del script.
 
 #![cfg(windows)]
+// Prueba de integracion: un panic con el error es el reporte correcto.
+#![allow(clippy::unwrap_used)]
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -24,8 +26,8 @@ fn temp_dir(tag: &str) -> PathBuf {
 
 /// Un `cmd.exe` copiado vive unos segundos, para tener un exe abierto de verdad.
 fn running_exe(dir: &Path) -> (PathBuf, std::process::Child) {
-    let windir = std::env::var("WINDIR").unwrap_or_else(|_| "C:\\Windows".to_owned());
-    let source = Path::new(&windir).join("System32").join("cmd.exe");
+    let windir = std::env::var_os("WINDIR").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("C:\\Windows"));
+    let source = windir.join("System32").join("cmd.exe");
     let exe = dir.join("mi-app.exe");
     std::fs::copy(&source, &exe).unwrap_or_else(|error| panic!("no se pudo copiar {}: {error}", source.display()));
     let child = Command::new(&exe)

@@ -821,7 +821,12 @@ fn install_downloaded(
     restart: bool,
 ) -> Result<(), UpdateError> {
     let staged = app_dir.join(format!("{exe}.new"));
-    let prepared = fetch_to_file(&manifest.url, &staged).and_then(|_| verify_file(manifest, &staged));
+    // Si el `.new` ya esta en disco y coincide, se usa: una sesion anterior lo bajo y no
+    // llego a instalarlo. Verificar cuesta decenas de ms; bajar, lo que tarde la red.
+    let prepared = match verify_file(manifest, &staged) {
+        Ok(_) => Ok(0),
+        Err(_) => fetch_to_file(&manifest.url, &staged).and_then(|_| verify_file(manifest, &staged)),
+    };
     if let Err(error) = prepared {
         drop(std::fs::remove_file(&staged));
         return Err(error);
@@ -860,9 +865,14 @@ impl UpdateDownload {
         let owned = manifest.clone();
         let path = staged.clone();
         std::thread::spawn(move || {
-            let result = fetch_to_file(&inside.url, &path)
-                .and_then(|_| verify_file(&inside, &path))
-                .map(|_| ());
+            // Un `.new` que ya coincide no se vuelve a bajar: la descarga de la sesion
+            // anterior se aprovecha.
+            let result = match verify_file(&inside, &path) {
+                Ok(_) => Ok(()),
+                Err(_) => fetch_to_file(&inside.url, &path)
+                    .and_then(|_| verify_file(&inside, &path))
+                    .map(|_| ()),
+            };
             drop(tx.send(result));
         });
         Some(UpdateDownload { manifest: owned, staged, rx, outcome: None })
@@ -1175,7 +1185,9 @@ impl UpdateNotice {
                 },
                 c.info,
                 false,
-                Actions::Available { later: !*mandatory },
+                // Instalar mientras baja no hace nada: el aviso lo muestra apagado en vez de
+                // dejar que el clic devuelva un error.
+                Actions::Pending { later: !*mandatory },
             ),
             UpdateState::Ready { version, mandatory } => (
                 format!("Versión {version} lista"),
@@ -1258,6 +1270,15 @@ impl UpdateNotice {
                     buttons = buttons.child(acts_later.apply(dismiss, true).key("update-later"));
                 }
             }
+            Actions::Pending { later } => {
+                // El paquete todavia se esta bajando: el boton existe pero no hace nada.
+                let install = Button::primary("Instalar").control_size(ControlSize::Small).disabled(true).build(k);
+                buttons = buttons.child(install.key("update-install"));
+                if later {
+                    let dismiss = Button::ghost("Después").control_size(ControlSize::Small).build(k);
+                    buttons = buttons.child(acts_later.apply(dismiss, true).key("update-later"));
+                }
+            }
             Actions::Retry => {
                 // Sobre el rojo del rol danger, el acento del kit no se lee: el boton toma la
                 // superficie de contraste (negro en claro, blanco en oscuro).
@@ -1276,6 +1297,8 @@ impl UpdateNotice {
 enum Actions {
     None,
     Available { later: bool },
+    /// El paquete se esta bajando: Instalar se dibuja pero no se puede tocar.
+    Pending { later: bool },
     Retry,
 }
 
@@ -1433,6 +1456,54 @@ mod tests {
         download.install(&app_dir, "mi-app.exe", false).unwrap();
         assert_eq!(fs::read(app_dir.join("mi-app.exe")).unwrap(), payload);
         drop(fs::remove_dir_all(&source));
+        drop(fs::remove_dir_all(&app_dir));
+    }
+
+    #[test]
+    fn un_paquete_ya_bajado_no_se_vuelve_a_bajar() {
+        let app_dir = temp_dir("reuse");
+        let payload = b"exe ya descargado".repeat(300);
+        fs::write(app_dir.join("mi-app.exe"), b"viejo").unwrap();
+        // La URL no existe: si el codigo intentara bajar, fallaria.
+        let mut manifest = sample();
+        manifest.url = "https://127.0.0.1:9/no-existe.exe".to_owned();
+        manifest.sha256 = crate::sha256_hex(&payload);
+        manifest.size = payload.len() as u64;
+        manifest.kind = PackageKind::Exe;
+        fs::write(app_dir.join("mi-app.exe.new"), &payload).unwrap();
+
+        let started = std::time::Instant::now();
+        let mut download = UpdateDownload::start(&manifest, &app_dir, "mi-app.exe").expect("modo exe");
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while !download.is_ready() && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        let took = started.elapsed();
+        assert!(download.error().is_none(), "{:?}", download.error());
+        assert!(took < std::time::Duration::from_secs(5), "no espero a la red: {took:?}");
+        download.install(&app_dir, "mi-app.exe", false).unwrap();
+        assert_eq!(fs::read(app_dir.join("mi-app.exe")).unwrap(), payload);
+        drop(fs::remove_dir_all(&app_dir));
+    }
+
+    #[test]
+    fn un_new_de_otra_version_se_descarta_y_se_baja_de_nuevo() {
+        let app_dir = temp_dir("reuse-bad");
+        let payload = b"version nueva".repeat(100);
+        let package = app_dir.join("paquete.exe");
+        fs::write(&package, &payload).unwrap();
+        fs::write(app_dir.join("mi-app.exe"), b"viejo").unwrap();
+        // Resto de una version anterior: mismo nombre, otro contenido.
+        fs::write(app_dir.join("mi-app.exe.new"), b"version vieja").unwrap();
+
+        let mut manifest = sample();
+        manifest.url = package.display().to_string();
+        manifest.sha256 = crate::sha256_hex(&payload);
+        manifest.size = payload.len() as u64;
+        manifest.kind = PackageKind::Exe;
+
+        apply(&manifest, &app_dir, "mi-app.exe", false).unwrap();
+        assert_eq!(fs::read(app_dir.join("mi-app.exe")).unwrap(), payload, "gana el paquete del manifiesto");
         drop(fs::remove_dir_all(&app_dir));
     }
 

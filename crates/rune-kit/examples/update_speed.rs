@@ -20,6 +20,13 @@
 //!
 //! `serve` levanta un servidor estatico minimo y `check` recorre el flujo real contra una
 //! carpeta publicada: sirve para saber si un release se puede instalar antes de subirlo.
+//!
+//! `relaunch <carpeta> <exe> <paquete> [ms]` reemplaza el exe y deja este proceso vivo `ms`
+//! para comprobar que la app nueva no aparece antes de que muera el padre.
+
+// Herramienta de diagnostico, no codigo de biblioteca: un panic con el error del sistema es
+// la respuesta correcta para lo unico que hace, que es medir e imprimir.
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::disallowed_methods)]
 
 use std::io::{Read, Write};
 use std::net::TcpListener;
@@ -40,14 +47,14 @@ fn main() {
 
 /// Reemplaza un exe y relanza la app con el helper, para probar el orden real.
 ///
-/// Este proceso duerme `RUNE_STAY_ALIVE_MS` (3000 por defecto) despues de instalar: la app
-/// nueva no tiene que aparecer antes. Sirve para ver la carrera del mutex de instancia unica.
+/// Este proceso duerme `ms` (3000 por defecto) despues de instalar: la app nueva no tiene
+/// que aparecer antes. Sirve para ver la carrera del mutex de instancia unica.
 fn relaunch(args: &[String]) {
     let (Some(app_dir), Some(exe), Some(package)) = (args.get(1), args.get(2), args.get(3)) else {
-        println!("uso: update_speed relaunch <carpeta-de-la-app> <exe> <paquete>");
+        println!("uso: update_speed relaunch <carpeta-de-la-app> <exe> <paquete> [ms]");
         std::process::exit(2);
     };
-    let stay: u64 = std::env::var("RUNE_STAY_ALIVE_MS").ok().and_then(|v| v.parse().ok()).unwrap_or(3000);
+    let stay: u64 = args.get(4).and_then(|v| v.parse().ok()).unwrap_or(3000);
     let started = Instant::now();
     match install_exe(Path::new(package), Path::new(app_dir), exe, true) {
         Ok(()) => println!("instalado y relanzado en {:.1} ms; sigo vivo {stay} ms", as_ms(started.elapsed())),
@@ -109,7 +116,7 @@ fn bench(args: &[String]) {
     };
 
     let started = Instant::now();
-    drop(verify_file(&manifest, &published).unwrap());
+    let _ = verify_file(&manifest, &published).unwrap();
     let verify_ms = started.elapsed();
 
     let staged = app_dir.join("mi-app.exe.new");
@@ -239,7 +246,7 @@ fn write_response(stream: &mut std::net::TcpStream, code: u16, reason: &str, bod
             break;
         }
     }
-    let _ = stream.flush();
+    drop(stream.flush());
 }
 
 /// Levanta el servidor del modo bench: el manifiesto en `/version.txt` y el paquete en
@@ -283,6 +290,6 @@ fn temp_dir(tag: &str) -> PathBuf {
     let n = NEXT.fetch_add(1, Ordering::Relaxed);
     let dir = std::env::temp_dir().join(format!("rune-update-{tag}-{}-{n}", std::process::id()));
     drop(std::fs::remove_dir_all(&dir));
-    let _ = std::fs::create_dir_all(&dir);
+    drop(std::fs::create_dir_all(&dir));
     dir
 }

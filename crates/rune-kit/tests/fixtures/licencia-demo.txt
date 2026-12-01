@@ -1,0 +1,6 @@
+Demo
+demo-machine
+2000000000
+Estudio Rune
+---
+d2ee05b921c9099114a686ddc79f77d99700f75f821f3c04ca8ed6b0bb921cf0

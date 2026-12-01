@@ -380,3 +380,7 @@ pub use csv::*;
 mod update;
 
 pub use update::*;
+
+mod license_app;
+
+pub use license_app::*;

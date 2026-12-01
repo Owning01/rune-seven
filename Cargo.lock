@@ -2811,6 +2811,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "preview-license"
+version = "0.1.0"
+dependencies = [
+ "rune",
+ "rune-kit",
+ "rune-win7-build",
+]
+
+[[package]]
 name = "preview-palette"
 version = "0.1.0"
 dependencies = [

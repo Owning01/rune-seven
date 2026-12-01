@@ -1,0 +1,1048 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Manual de runew7</title>
+<style>
+:root{--bg:#F7F8FA;--card:#FFFFFF;--text:#17181A;--muted:#5A6472;--line:#E2E6EB;--code:#F2F4F7;--accent:#0D67CA;--accent-soft:#E8F0FA;--nav:#FFFFFF;--shadow:0 1px 2px rgba(20,30,45,.05)}
+:root[data-theme="dark"]{--bg:#14161A;--card:#1D2026;--text:#EDF0F4;--muted:#A5AFBC;--line:#313741;--code:#242932;--accent:#7CB2F2;--accent-soft:#1B2B3D;--nav:#191C21;--shadow:none}
+*{box-sizing:border-box}
+html{scroll-padding-top:16px}
+body{margin:0;background:var(--bg);color:var(--text);font:15px/1.65 "Segoe UI",system-ui,-apple-system,sans-serif;-webkit-font-smoothing:antialiased}
+#nav{position:fixed;top:0;left:0;bottom:0;width:252px;overflow-y:auto;background:var(--nav);border-right:1px solid var(--line);padding:24px 18px 40px}
+#nav .brand{font-size:17px;font-weight:650;letter-spacing:-.01em;margin:0 0 2px}
+#nav .sub{font-size:12px;color:var(--muted);margin:0 0 18px}
+#nav input{width:100%;padding:8px 10px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--text);font:inherit;font-size:13px;margin-bottom:14px}
+#nav button{width:100%;padding:8px 10px;border:1px solid var(--line);border-radius:6px;background:var(--card);color:var(--text);font:inherit;font-size:13px;cursor:pointer;margin-bottom:16px}
+#nav button:hover{border-color:var(--accent)}
+#nav ul{list-style:none;margin:0;padding:0}
+#nav a{display:block;padding:6px 9px;border-radius:5px;color:var(--muted);text-decoration:none;font-size:14px}
+#nav a:hover{background:var(--accent-soft);color:var(--accent)}
+#nav a.active{background:var(--accent-soft);color:var(--accent);font-weight:600}
+main{margin-left:252px;padding:52px 32px 110px}
+.wrap{max-width:72ch;margin:0 auto}
+section{margin:0 0 64px;scroll-margin-top:24px}
+h1{font-size:40px;line-height:1.15;letter-spacing:-.025em;font-weight:650;margin:0 0 12px}
+h2{font-size:26px;line-height:1.25;letter-spacing:-.02em;font-weight:640;margin:0 0 18px;padding-left:12px;border-left:3px solid var(--accent)}
+h3{font-size:18px;line-height:1.35;font-weight:620;margin:32px 0 12px}
+h4{font-size:15px;font-weight:620;margin:22px 0 6px}
+p{margin:0 0 16px}
+.lead{font-size:18px;line-height:1.6;color:var(--muted);margin-bottom:28px}
+.small{font-size:13px;color:var(--muted)}
+code{font-family:Consolas,"Cascadia Mono","Segoe UI Mono",monospace;font-size:.92em;background:var(--code);padding:1px 5px;border-radius:4px}
+pre{background:var(--code);border:1px solid var(--line);border-radius:8px;padding:14px 16px;overflow-x:auto;margin:0}
+pre code{background:none;padding:0;font-size:13px;line-height:1.55;white-space:pre-wrap;overflow-wrap:anywhere}
+figure{margin:22px 0}
+figure img{max-width:100%;height:auto;border:1px solid var(--line);border-radius:8px;background:#fff;display:block}
+figcaption{font-size:12px;color:var(--muted);margin-top:8px}
+figure.code figcaption{margin:0 0 8px;font-weight:600;color:var(--text)}
+.tscroll{overflow-x:auto;margin:16px 0}
+.tscroll table{margin:0}
+table{border-collapse:collapse;width:100%;margin:16px 0;font-size:14px}
+th,td{text-align:left;padding:9px 12px;border-bottom:1px solid var(--line);vertical-align:top}
+th{font-weight:620;color:var(--muted);font-size:12px;border-bottom:1px solid var(--line)}
+td code{white-space:nowrap}
+.card{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:18px 20px;margin:18px 0;box-shadow:var(--shadow)}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px;margin:22px 0}
+.cards .card{margin:0}
+.cards b{display:block;font-size:22px;font-weight:640;letter-spacing:-.02em}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(270px,1fr));gap:10px;margin:14px 0 26px}
+.item{background:var(--card);border:1px solid var(--line);border-radius:7px;padding:12px 14px}
+.iname{font-family:Consolas,"Segoe UI Mono",monospace;font-size:13px;font-weight:600;color:var(--accent)}
+.idesc{font-size:13px;line-height:1.5;margin-top:4px}
+.iapi{font-family:Consolas,"Segoe UI Mono",monospace;font-size:11px;color:var(--muted);margin-top:7px;word-break:break-word;padding-top:7px;border-top:1px solid var(--line)}
+.count{font-size:12px;color:var(--muted);font-weight:400}
+.tag-new{display:inline-block;font-size:11px;font-weight:600;color:var(--accent);background:var(--accent-soft);border-radius:4px;padding:1px 6px;margin-left:6px}
+ol li,ul li{margin-bottom:8px}
+.steps{counter-reset:s;list-style:none;padding:0}
+.steps li{counter-increment:s;position:relative;padding-left:34px;margin-bottom:20px}
+.steps li:before{content:counter(s);position:absolute;left:0;top:1px;width:23px;height:23px;border-radius:50%;background:var(--accent-soft);color:var(--accent);font-size:12px;font-weight:650;display:grid;place-items:center}
+a:focus-visible,button:focus-visible,input:focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:4px}
+.skip{position:absolute;left:-9999px;top:0;background:var(--card);color:var(--text);padding:8px 12px;z-index:9}
+.skip:focus{left:8px;top:8px}
+@media(max-width:800px){#nav{position:static;width:auto;height:auto;border-right:0;border-bottom:1px solid var(--line);padding:18px}main{margin:0;padding:28px 18px 72px}#nav ul{display:flex;flex-wrap:wrap;gap:2px}.grid{grid-template-columns:1fr}h1{font-size:32px}table{font-size:12.5px;table-layout:fixed}th,td{padding:7px 8px}td code{white-space:normal;overflow-wrap:anywhere}th:first-child,td:first-child{width:20%}th:last-child,td:last-child{width:24%}}
+@media(prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#14161A;--card:#1D2026;--text:#EDF0F4;--muted:#A5AFBC;--line:#313741;--code:#242932;--accent:#7CB2F2;--accent-soft:#1B2B3D;--nav:#191C21;--shadow:none}}
+@media print{#nav{display:none}main{margin:0}body{background:#fff}}
+</style>
+<script>(function(){try{var t=new URLSearchParams(location.search).get("theme");var s=t||localStorage.getItem("rw7-theme");if(s==="dark"||s==="light")document.documentElement.setAttribute("data-theme",s)}catch(e){}})();</script>
+</head>
+<body>
+<a class="skip" href="#inicio">Saltar al contenido</a>
+<nav id="nav">
+<p class="brand">runew7</p>
+<p class="sub">Manual · Windows 7 SP1</p>
+<input id="q" type="search" placeholder="Filtrar secciones" aria-label="Filtrar secciones">
+<button id="theme" type="button">Modo oscuro</button>
+<ul id="links">
+<li data-t="portada"><a href="#inicio">Portada</a></li>
+<li data-t="inicio rápido"><a href="#rapido">Inicio rápido</a></li>
+<li data-t="estilos y tokens"><a href="#tokens">Estilos y tokens</a></li>
+<li data-t="inventario de componentes"><a href="#componentes">Inventario de componentes</a></li>
+<li data-t="ejemplos"><a href="#ejemplos">Ejemplos</a></li>
+<li data-t="plataforma"><a href="#plataforma">Plataforma</a></li>
+<li data-t="datos y distribución"><a href="#datos">Datos y distribución</a></li>
+<li data-t="presets"><a href="#presets">Presets</a></li>
+<li data-t="recetas"><a href="#recetas">Recetas</a></li>
+<li data-t="para agentes"><a href="#agentes">Para agentes</a></li>
+<li data-t="changelog"><a href="#changelog">Changelog</a></li>
+</ul>
+</nav>
+<main><div class="wrap">
+<section id="inicio">
+<h1>runew7</h1>
+<p class="lead">Rune para Windows 7 SP1 y equipos viejos. Sin DX12, sin Vulkan, sin Redistributable de VC++. Copiás la plantilla, previsualizás en segundos, auditás y empaquetás.</p>
+<div class="cards">
+<div class="card"><b>Rust</b><span class="small">Un solo workspace, siete crates propios.</span></div>
+<div class="card"><b>Win7 SP1</b><span class="small">x64 y x86, subsistema 6.01.</span></div>
+<div class="card"><b>CPU + GDI</b><span class="small">Rasterizador software, sin GPU.</span></div>
+<div class="card"><b>96 DPI</b><span class="small">Tipografía y métricas en puntos enteros.</span></div>
+</div>
+<h3>La línea base medida</h3>
+<p>Medida en <code>CajaRapida-Win7</code> (Windows 7 SP1 x64, 96 DPI, backend CPU + GDI) con una app <code>hello</code> de 720×520. CPU en reposo: <strong>0,00 %</strong> en las tres variantes.</p>
+<div class="tscroll"><table><thead><tr><th>Variante</th><th>Cómo</th><th>Exe</th><th>Arranque</th><th>RSS</th></tr></thead><tbody>
+<tr><td>Normal</td><td><code>--release</code></td><td>12,55 MB</td><td>44 ms</td><td>12,6 MB</td></tr>
+<tr><td><code>-Lean</code></td><td><code>--release</code> sin fuentes embebidas</td><td>11,47 MB</td><td>44 ms</td><td>12,6 MB</td></tr>
+<tr><td>Mínimo</td><td><code>--profile win7-size</code></td><td>8,07 MB</td><td>73 ms</td><td>12,1 MB</td></tr>
+</tbody></table></div>
+<h3>Tres comandos</h3>
+<figure class="code"><figcaption>README.md · Inicio rápido</figcaption><pre><code>.\scripts\new-win7-app.ps1 -Name mi-app-win7
+.\scripts\dev-win7.ps1 -Package mi-app-win7 -Snap snap\mi-app-win7.png
+.\scripts\ship-win7.ps1 -Package mi-app-win7 -Zip</code></pre></figure>
+<figure><img src="assets/gallery.jpg" alt="Galería del kit moderno, 96 DPI, captura real de win7-verify con --scene modern --scale 1."><figcaption>Galería del kit moderno, 96 DPI, captura real de win7-verify con --scene modern --scale 1.</figcaption></figure>
+</section>
+<section id="rapido">
+<h2>Inicio rápido</h2>
+<p>Los tres scripts fijan <code>CARGO_TARGET_DIR</code> en <code>G:\Proyectos\_herramientas\runew7\target</code>. El caché se comparte entre apps: la primera compila Rune, las demás solo enlazan.</p>
+<h3>Scaffold</h3>
+<p><code>new-win7-app.ps1</code> copia <code>templates/win7-app</code> a <code>apps\&lt;nombre&gt;</code>, renombra el paquete y deja los path de Cargo apuntando al repo.</p>
+<figure class="code"><figcaption>scripts/new-win7-app.ps1 · SYNOPSIS y README.md</figcaption><pre><code>.\scripts\new-win7-app.ps1 -Name mi-app-win7
+.\scripts\new-win7-app.ps1 -Name panel -Preset dashboard
+.\scripts\new-win7-app.ps1 -Name clasica -Preset dashboard -Style win7
+.\scripts\new-win7-app.ps1 -Name ajustes -Preset settings -Accent teal -Lean</code></pre></figure>
+<div class="tscroll"><table><thead><tr><th>Flag</th><th>Qué hace</th></tr></thead><tbody>
+<tr><td><code>-Preset</code></td><td>Elige el <code>main.rs</code> inicial: <code>starter</code>, <code>dashboard</code>, <code>crud</code>, <code>settings</code>, <code>crm</code>, <code>restaurant</code>.</td></tr>
+<tr><td><code>-Style modern|win7</code></td><td><code>modern</code> (default, estética 2026) o <code>win7</code> (fidelidad Windows 7).</td></tr>
+<tr><td><code>-Accent</code></td><td><code>cobalt|emerald|amber|crimson|slate|violet|teal</code>. Cambia <code>Win7Accent</code> y el RGB del icono incrustado.</td></tr>
+<tr><td><code>-Lean</code></td><td><code>default = []</code>: fuentes del sistema en vez de embebidas, 1,09 MB menos.</td></tr>
+<tr><td><code>-Dest</code></td><td>Carpeta de destino; por defecto <code>apps&lt;nombre&gt;</code>.</td></tr>
+</tbody></table></div>
+<h3>Previsualizar, medir, entregar</h3>
+<figure class="code"><figcaption>scripts/dev-win7.ps1, win7-bench.ps1, ship-win7.ps1 y warm-cache.ps1 · SYNOPSIS</figcaption><pre><code>.\scripts\dev-win7.ps1 -Package mi-app-win7 -Snap snap\mi-app-win7.png
+.\scripts\dev-win7.ps1 -Package mi-app-win7 -Tree -Audit
+.\scripts\dev-win7.ps1 -Package mi-app-win7 -Vm -Watch -DebounceMs 600
+.\scripts\win7-bench.ps1 -Package salon
+.\scripts\ship-win7.ps1 -Package mi-app-win7 -Zip
+.\scripts\warm-cache.ps1</code></pre></figure>
+<p><code>-Snap</code> renderiza un PNG 1x sin ventana ni GPU. <code>-Tree</code> agrega <code>&lt;snap&gt;.tree.json</code> con rects. <code>-Audit</code> exige <code>win7-audit --require-manifest</code> con exit code 0. <code>-Zip</code> empaqueta exe, <code>audit-report.json</code> y <code>size-report.txt</code>. El mismo exe acepta <code>--snap</code>, <code>--tree</code>, <code>--script</code>, <code>--trace</code> y <code>--crop</code>.</p>
+<h3>Perfiles y velocidad</h3>
+<div class="tscroll"><table><thead><tr><th>Perfil</th><th>Uso</th><th>Medición</th></tr></thead><tbody>
+<tr><td><code>win7-fast</code></td><td>Trabajar; default de <code>dev-win7.ps1</code></td><td>Editar <code>main.rs</code> y tener exe: 2 s</td></tr>
+<tr><td><code>release</code></td><td>Entregar; LTO thin</td><td>Segunda app (solo enlaza): 2 min 46 s</td></tr>
+<tr><td><code>win7-size</code></td><td>Pendrive o descarga lenta</td><td>8,07 MB, 73 ms de arranque</td></tr>
+</tbody></table></div>
+<p class="small">El linker debe ser <code>link.exe</code> de MSVC: YY-Thunks se entrega como objeto COFF y <code>rust-lld</code> no lo enlaza.</p>
+</section>
+<section id="tokens">
+<h2>Estilos y tokens</h2>
+<h3>Dos kits, la misma API</h3>
+<figure><img src="assets/gallery-dark.jpg" alt="El mismo kit en oscuro. Las superficies, no los bordes, hacen la jerarquía."><figcaption>El mismo kit en oscuro. Las superficies, no los bordes, hacen la jerarquía.</figcaption></figure>
+<div class="tscroll"><table><thead><tr><th></th><th><code>Kit::modern</code></th><th><code>Kit::win7</code></th></tr></thead><tbody>
+<tr><td>Superficies</td><td>Sin borde; jerarquía por luminosidad</td><td>Hairlines y cromo Aero</td></tr>
+<tr><td>Chips</td><td>Teñidos</td><td>Llenos</td></tr>
+<tr><td>Tabla</td><td>34 pt con fuente del cuerpo</td><td>Densa de 28 pt</td></tr>
+<tr><td>Barra de título</td><td>A la izquierda</td><td>Centrada con badge</td></tr>
+<tr><td>Escala base</td><td>13 pt</td><td>14 pt</td></tr>
+<tr><td><code>sheen</code></td><td><code>false</code>: superficie plana</td><td><code>true</code>: superficie esculpida</td></tr>
+<tr><td>Radios</td><td><code>4/6/8/10/14</code></td><td><code>sm 4, md 6, lg 8</code></td></tr>
+</tbody></table></div>
+<p><code>Kit::neutral(dark)</code> es la base común: los mismos componentes sobre los tokens neutros del core. <code>Kit::modern_with_accent</code> y <code>Kit::win7_with_accent</code> resuelven el acento contra la página y la tarjeta de cada kit. <code>Kit::high_contrast</code> <span class="tag-new">nuevo</span> está en integración; la API acordada aún no está en el árbol.</p>
+<p>El flag <code>sheen</code> elige entre superficie esculpida y plana. Los componentes que antes dependían del borde o la sombra para tener forma lo resuelven por ese flag.</p>
+<h3>Elevación</h3>
+<p>Modern usa una elevación corta para tarjetas: dos gotas de <code>0/2</code> y <code>0/1</code>, sin anillo ni bisel. Win7 usa cuatro rungos — <code>1/2</code>, <code>2/4</code>, <code>3/8</code> y <code>6/18</code> — cada uno con un anillo de 1 px para 96 DPI.</p>
+<figure><img src="assets/settings-appearance.png" alt="Panel de ajustes real: tema, acento, densidad y escala de texto sobre AppStorage."><figcaption>Panel de ajustes real: tema, acento, densidad y escala de texto sobre AppStorage.</figcaption></figure>
+<figure><img src="assets/settings.jpg" alt="Pantalla de ajustes completa, captura real de --scene modern-settings."><figcaption>Pantalla de ajustes completa: apariencia, texto y datos, captura real de win7-verify con --scene modern-settings --scale 1.</figcaption></figure>
+<h3>Escala tipográfica · <code>TextScale</code></h3>
+<p>Doce tokens sobre una tercera menor (<code>RATIO = 1.2</code>) anclada en un cuerpo de 14 pt. Tamaños y alturas de línea son puntos enteros; el tracking es proporcional al tamaño, en ems. El kit modern ancla la misma escala en 13 pt.</p>
+<div class="tscroll"><table><thead><tr><th>Token</th><th>Tamaño</th><th>Línea</th><th>Peso</th><th>Tracking</th><th>Uso</th></tr></thead><tbody>
+<tr><td><code>display</code></td><td>29</td><td>33</td><td>600</td><td>−0,58</td><td>El número o palabra de la pantalla</td></tr>
+<tr><td><code>title</code></td><td>24</td><td>28</td><td>600</td><td>−0,48</td><td>Título de diálogo o página</td></tr>
+<tr><td><code>heading</code></td><td>20</td><td>24</td><td>600</td><td>−0,40</td><td>Sección dentro de una página</td></tr>
+<tr><td><code>subheading</code></td><td>17</td><td>22</td><td>600</td><td>0</td><td>Título de tarjeta o panel</td></tr>
+<tr><td><code>body</code></td><td>14</td><td>21</td><td>400</td><td>0</td><td>Texto corrido, filas, campos</td></tr>
+<tr><td><code>body_strong</code></td><td>14</td><td>21</td><td>600</td><td>0</td><td>Énfasis, etiqueta de botón</td></tr>
+<tr><td><code>label</code></td><td>12</td><td>17</td><td>400</td><td>0</td><td>Nombre de campo o fila</td></tr>
+<tr><td><code>label_strong</code></td><td>12</td><td>17</td><td>600</td><td>0</td><td>Etiqueta que debe ganar</td></tr>
+<tr><td><code>mono</code></td><td>12</td><td>18</td><td>400</td><td>0</td><td>Código, rutas, ids</td></tr>
+<tr><td><code>caption</code></td><td>11</td><td>16</td><td>400</td><td>+0,22</td><td>Ayuda bajo un campo</td></tr>
+<tr><td><code>overline</code></td><td>11</td><td>16</td><td>600</td><td>+0,77</td><td>Kicker en mayúsculas</td></tr>
+<tr><td><code>mono_small</code></td><td>11</td><td>16</td><td>400</td><td>0</td><td>Código en línea</td></tr>
+</tbody></table></div>
+<p>Solo dos pesos: <code>400</code> y <code>600</code>. Segoe UI no trae 500 a 96 DPI: un 500 pedido caía en Regular. <code>FontScale::{Small,Normal,Large}</code> aplica <code>0.92 / 1.0 / 1.15</code>; <code>Density::{Compact,Standard,Comfortable}</code> aplica <code>0.75 / 1.0 / 1.25</code> a radios y un tercio a alturas de fila.</p>
+<figure><img src="assets/typography.jpg" alt="Escala tipográfica completa de doce tokens, captura real de --scene modern-typography."><figcaption>Escala tipográfica completa de doce tokens, captura real de win7-verify con --scene modern-typography --scale 1.</figcaption></figure>
+<figure><img src="assets/type-scale-crop.png" alt="Los tres primeros tokens de la escala, capturados de --scene modern-typography."><figcaption>Los tres primeros tokens de la escala, capturados de --scene modern-typography.</figcaption></figure>
+<h3>Los siete acentos</h3>
+<p>El acento se resuelve en OKLCH a la claridad justa para que su tinta pase AA. Objetivos del solver: <strong>5,5:1</strong> para tinta blanca en claro y <strong>4,6:1</strong> en oscuro; el README reporta un mínimo medido de 5,30:1 entre los siete esquemas en las dos apariencias.</p>
+<div class="tscroll"><table><thead><tr><th>Flag</th><th>Enum</th><th>RGB del icono</th></tr></thead><tbody>
+<tr><td><code>cobalt</code></td><td><code>Cobalt</code></td><td>37, 99, 235</td></tr>
+<tr><td><code>emerald</code></td><td><code>Emerald</code></td><td>5, 150, 105</td></tr>
+<tr><td><code>amber</code></td><td><code>Amber</code></td><td>217, 119, 6</td></tr>
+<tr><td><code>crimson</code></td><td><code>Crimson</code></td><td>220, 38, 38</td></tr>
+<tr><td><code>slate</code></td><td><code>Slate</code></td><td>71, 85, 105</td></tr>
+<tr><td><code>violet</code></td><td><code>Violet</code></td><td>124, 58, 237</td></tr>
+<tr><td><code>teal</code></td><td><code>Teal</code></td><td>13, 148, 136</td></tr>
+</tbody></table></div>
+<figure><img src="assets/accent-swatches.png" alt="Los siete acentos en la galería real."><figcaption>Los siete acentos en la galería real.</figcaption></figure>
+</section>
+<section id="componentes">
+<h2>Inventario de componentes</h2>
+<p>Este listado sale de los <strong>164 <code>pub use</code></strong> de <code>crates/rune-kit/src/lib.rs</code>, más 14 módulos nuevos exportados con glob. Cada tarjeta muestra el nombre, una línea de qué es y la primera firma pública real leída del archivo. No hay métodos inventados.</p>
+<p>Estados compartidos: <code>State::{Rest,Hover,Pressed,Focus,Disabled}</code> se fuerza con <code>.state(..)</code>; el runtime maneja hover y press en vivo. Tamaños: <code>ControlSize::{Mini,Small,Regular,Large,ExtraLarge}</code>. Cada elemento accesible lleva <code>.key("...")</code>. Los overlays vuelven como un <code>El</code> aparte y se montan con <code>root(base, overlays)</code>.</p>
+<h3>Acciones <span class="count">15</span></h3>
+<div class="grid"><div class="item"><div class="iname">Button</div><div class="idesc">Botón de texto. Constructores: <code>new</code>, <code>primary</code>, <code>accent</code>, <code>contrast</code>, <code>danger</code>.</div><div class="iapi">pub fn new(label: impl Into&lt;String&gt;) -&gt; Button</div></div>
+<div class="item"><div class="iname">ButtonSize</div><div class="idesc">Tamaños antiguos del botón. Prefiere <code>ControlSize</code>.</div><div class="iapi">pub enum ButtonSize {</div></div>
+<div class="item"><div class="iname">ButtonVariant</div><div class="idesc">Variante visual: Neutral, Ghost, Accent, Contrast, Danger.</div><div class="iapi">pub enum ButtonVariant {</div></div>
+<div class="item"><div class="iname">IconButton</div><div class="idesc">Botón cuadrado con un icono.</div><div class="iapi">pub fn new(i: &amp;'static Icon) -&gt; IconButton</div></div>
+<div class="item"><div class="iname">IconButtonVariant</div><div class="idesc">Variante visual del botón de icono.</div><div class="iapi">pub enum IconButtonVariant {</div></div>
+<div class="item"><div class="iname">COMMAND_BAR_HEIGHT</div><div class="idesc">Altura de la barra de comandos, en puntos.</div><div class="iapi">pub const COMMAND_BAR_HEIGHT: f32 = 34.0;</div></div>
+<div class="item"><div class="iname">CommandBar</div><div class="idesc">Banda con acción principal, acciones, separadores y controles a la derecha.</div><div class="iapi">pub fn new() -&gt; CommandBar</div></div>
+<div class="item"><div class="iname">Keybind</div><div class="idesc">Atajo de teclado mostrado como clave de accesibilidad.</div><div class="iapi">pub fn new&lt;S: AsRef&lt;str&gt;&gt;(keys: &amp;[S]) -&gt; Keybind</div></div>
+<div class="item"><div class="iname">KeybindVariant</div><div class="idesc">Estilo visual del atajo.</div><div class="iapi">pub enum KeybindVariant {</div></div>
+<div class="item"><div class="iname">ShortcutRecorder</div><div class="idesc">Control que graba un atajo al hacer clic o pulsar Enter/Espacio.</div><div class="iapi">pub fn new(key: impl Into&lt;String&gt;, state: &amp;ShortcutRecorderState, access: impl for&lt;'a&gt; Fn(&amp;'a mut S) -&gt; &amp;'a mut ShortcutRecorderState + 'static) -&gt; Self</div></div>
+<div class="item"><div class="iname">ShortcutRecorderState</div><div class="idesc">Estado del grabador de atajos.</div><div class="iapi">pub fn new(shortcut: Option&lt;Shortcut&gt;) -&gt; Self</div></div>
+<div class="item"><div class="iname">shortcut_error_message</div><div class="idesc">Texto de error por defecto del grabador de atajos.</div><div class="iapi">pub fn shortcut_error_message(error: &amp;ShortcutError, shortcut: Option&lt;&amp;Shortcut&gt;) -&gt; String</div></div>
+<div class="item"><div class="iname">KeyChord</div><div class="idesc">Combinación de Ctrl/Shift/Alt y una tecla.</div><div class="iapi">pub fn key(key: impl Into&lt;String&gt;) -&gt; KeyChord</div></div>
+<div class="item"><div class="iname">ShortcutEntry</div><div class="idesc">Un enlace: atajo, descripción y acción.</div><div class="iapi">pub struct ShortcutEntry&lt;Action&gt; {</div></div>
+<div class="item"><div class="iname">ShortcutMap</div><div class="idesc">Atajos enlazados a las acciones de la app.</div><div class="iapi">pub fn new() -&gt; ShortcutMap&lt;Action&gt;</div></div></div>
+
+<h3>Formularios <span class="count">22</span></h3>
+<div class="grid"><div class="item"><div class="iname">FormErrors</div><div class="idesc">Errores por campo de un formulario.</div><div class="iapi">pub fn new() -&gt; FormErrors</div></div>
+<div class="item"><div class="iname">Checkbox</div><div class="idesc">Casilla de verificación con etiqueta y evento de cambio.</div><div class="iapi">pub fn new(checked: bool) -&gt; Checkbox</div></div>
+<div class="item"><div class="iname">Combobox</div><div class="idesc">Campo con opciones filtrables y estado propio fuera de la vista.</div><div class="iapi">pub fn new(key: impl Into&lt;String&gt;, state: &amp;ComboboxState, options: &amp;[ComboboxOption], access: impl for&lt;'a&gt; Fn(&amp;'a mut S) -&gt; &amp;'a mut ComboboxState + 'static) -&gt; Self</div></div>
+<div class="item"><div class="iname">ComboboxOption</div><div class="idesc">Una opción del <code>Combobox</code>.</div><div class="iapi">pub fn new(id: impl Into&lt;String&gt;, label: impl Into&lt;String&gt;) -&gt; Self</div></div>
+<div class="item"><div class="iname">ComboboxState</div><div class="idesc">Estado del <code>Combobox</code>: texto, opción activa y apertura.</div><div class="iapi">pub fn close(&amp;mut self)</div></div>
+<div class="item"><div class="iname">Field</div><div class="idesc">Etiqueta y ayuda de un control de formulario.</div><div class="iapi">pub fn new() -&gt; Field</div></div>
+<div class="item"><div class="iname">FormSection</div><div class="idesc">Grupo de filas de formulario.</div><div class="iapi">pub fn new(title: impl Into&lt;String&gt;) -&gt; FormSection</div></div>
+<div class="item"><div class="iname">RadioGroup</div><div class="idesc">Grupo de opciones radio.</div><div class="iapi">pub fn new() -&gt; RadioGroup</div></div>
+<div class="item"><div class="iname">RadioItem</div><div class="idesc">Una opción dentro de <code>RadioGroup</code>.</div><div class="iapi">pub fn new(label: impl Into&lt;String&gt;, checked: bool) -&gt; RadioItem</div></div>
+<div class="item"><div class="iname">Select</div><div class="idesc">Selector con lista desplegable: <code>Select::new(&quot;fruit&quot;, &amp;FRUITS)...build(&amp;kit, &amp;mut layer)</code>.</div><div class="iapi">pub fn new&lt;S: AsRef&lt;str&gt;&gt;(key: impl Into&lt;String&gt;, options: &amp;[S]) -&gt; Select</div></div>
+<div class="item"><div class="iname">SelectAppearance</div><div class="idesc">Altura y padding de la lista desplegable.</div><div class="iapi">pub enum SelectAppearance {</div></div>
+<div class="item"><div class="iname">SettingsChange</div><div class="idesc">Cambio que el panel de ajustes pide a la app.</div><div class="iapi">pub fn apply_to(self, prefs: &amp;mut WindowPrefs, system_dark: bool) -&gt; bool</div></div>
+<div class="item"><div class="iname">SettingsPanel</div><div class="idesc">Pantalla de ajustes declarativa sobre un conjunto de preferencias.</div><div class="iapi">pub fn new(prefs: &amp;WindowPrefs) -&gt; SettingsPanel</div></div>
+<div class="item"><div class="iname">NumberInput</div><div class="idesc">Campo numérico con <code>−</code>, valor y <code>+</code> en una caja.</div><div class="iapi">pub fn new(value: f32) -&gt; NumberInput</div></div>
+<div class="item"><div class="iname">Slider</div><div class="idesc">Deslizador horizontal con arrastre y flechas.</div><div class="iapi">pub fn new(value: f32) -&gt; Slider</div></div>
+<div class="item"><div class="iname">Switch</div><div class="idesc">Interruptor con etiqueta y descripción.</div><div class="iapi">pub fn new(checked: bool) -&gt; Switch</div></div>
+<div class="item"><div class="iname">TextArea</div><div class="idesc">Campo multilínea, 80 puntos de alto mínimo.</div><div class="iapi">pub fn new(edit: &amp;TextEdit) -&gt; TextArea</div></div>
+<div class="item"><div class="iname">TextField</div><div class="idesc">Campo etiquetado antiguo: etiqueta sobre input de 32 puntos.</div><div class="iapi">pub fn new(label: impl Into&lt;String&gt;, edit: &amp;TextEdit) -&gt; TextField</div></div>
+<div class="item"><div class="iname">TextInput</div><div class="idesc">Campo de una línea: <code>TextInput::new(&amp;s.name).placeholder(&quot;Name&quot;).on_edit(..)</code>.</div><div class="iapi">pub fn new(edit: &amp;TextEdit) -&gt; TextInput</div></div>
+<div class="item"><div class="iname">FieldValidator</div><div class="idesc">Reglas de un campo, comprobadas en orden.</div><div class="iapi">pub fn new() -&gt; FieldValidator</div></div>
+<div class="item"><div class="iname">FormValidator</div><div class="idesc">Campos de un formulario y sus reglas.</div><div class="iapi">pub fn new() -&gt; FormValidator</div></div>
+<div class="item"><div class="iname">Rule</div><div class="idesc">Prueba sobre el texto de un campo con mensaje de error.</div><div class="iapi">pub fn when_empty(mut self) -&gt; Rule</div></div></div>
+
+<h3>Datos <span class="count">27</span></h3>
+<div class="grid"><div class="item"><div class="iname">FilterState</div><div class="idesc">Texto de búsqueda, categoría y orden de una lista filtrada.</div><div class="iapi">pub fn new() -&gt; FilterState</div></div>
+<div class="item"><div class="iname">PageSlice</div><div class="idesc">Las filas de una página, tal como las lee la vista.</div><div class="iapi">pub fn len(&amp;self) -&gt; usize</div></div>
+<div class="item"><div class="iname">Paginated</div><div class="idesc">Cursor de paginación sobre una lista que posee la app.</div><div class="iapi">pub fn new(page_size: usize) -&gt; Paginated&lt;T&gt;</div></div>
+<div class="item"><div class="iname">UndoStack</div><div class="idesc">Historial de deshacer/rehacer sobre un estado clonable.</div><div class="iapi">pub fn new(present: T) -&gt; UndoStack&lt;T&gt;</div></div>
+<div class="item"><div class="iname">List</div><div class="idesc">Lista con campo de búsqueda opcional y filas.</div><div class="iapi">pub fn new() -&gt; List</div></div>
+<div class="item"><div class="iname">ListItem</div><div class="idesc">Una fila de <code>List</code>.</div><div class="iapi">pub fn new(label: impl Into&lt;String&gt;) -&gt; ListItem</div></div>
+<div class="item"><div class="iname">PaginationBar</div><div class="idesc">Barra bajo una lista: <code>Mostrando 21-40 de 80</code>.</div><div class="iapi">pub fn new(page: usize, total_pages: usize, total_items: usize, page_size: usize) -&gt; PaginationBar</div></div>
+<div class="item"><div class="iname">PopupItem</div><div class="idesc">Una fila del <code>PopupList</code>.</div><div class="iapi">pub fn new(id: impl Into&lt;String&gt;, label: impl Into&lt;String&gt;) -&gt; Self</div></div>
+<div class="item"><div class="iname">PopupList</div><div class="idesc">Lista anclada controlada por un campo externo.</div><div class="iapi">pub fn new(key: impl Into&lt;String&gt;, anchor: impl Into&lt;String&gt;) -&gt; Self</div></div>
+<div class="item"><div class="iname">RollingText</div><div class="idesc">Etiqueta que anima solo los caracteres que cambiaron.</div><div class="iapi">pub fn new(key: impl Into&lt;String&gt;, text: impl Into&lt;String&gt;) -&gt; RollingText</div></div>
+<div class="item"><div class="iname">StatCard</div><div class="idesc">Baldosa con un KPI.</div><div class="iapi">pub fn new(label: impl Into&lt;String&gt;, value: impl Into&lt;String&gt;) -&gt; StatCard</div></div>
+<div class="item"><div class="iname">Cell</div><div class="idesc">Contenido de una celda: texto que trunca o cualquier elemento.</div><div class="iapi">pub fn text(t: impl Into&lt;String&gt;) -&gt; Cell</div></div>
+<div class="item"><div class="iname">SortDir</div><div class="idesc">Dirección de ordenación de una columna.</div><div class="iapi">pub fn flip(self) -&gt; SortDir</div></div>
+<div class="item"><div class="iname">Table</div><div class="idesc">Tabla con columnas, ordenación, selección y teclado.</div><div class="iapi">pub fn new(get: fn(&amp;S) -&gt; &amp;TableState, get_mut: fn(&amp;mut S) -&gt; &amp;mut TableState, len: fn(&amp;S) -&gt; usize, row_id: RowIdFn&lt;S&gt;) -&gt; Self<br>type RowIdFn&lt;S&gt; = for&lt;'a&gt; fn(&amp;'a S, usize) -&gt; Cow&lt;'a, str&gt;</div></div>
+<div class="item"><div class="iname">TableColumn</div><div class="idesc">Columna: id, título, ancho, alineación y si ordena o redimensiona.</div><div class="iapi">pub fn new(id: impl Into&lt;String&gt;, title: impl Into&lt;String&gt;) -&gt; TableColumn</div></div>
+<div class="item"><div class="iname">TableState</div><div class="idesc">Estado de la tabla en la app: orden, anchos, selección y cursor.</div><div class="iapi">pub fn new() -&gt; TableState</div></div>
+<div class="item"><div class="iname">TableStyle</div><div class="idesc">Métricas y colores de la tabla.</div><div class="iapi">pub fn from_kit(k: &amp;Kit) -&gt; TableStyle</div></div>
+<div class="item"><div class="iname">FileNode</div><div class="idesc">Nodo de un árbol de archivos: carpeta o archivo.</div><div class="iapi">pub fn label(&amp;self) -&gt; &amp;str</div></div>
+<div class="item"><div class="iname">FileTree</div><div class="idesc">Construye un <code>TreeModel</code> a partir de rutas separadas por <code>/</code>.</div><div class="iapi">pub fn new() -&gt; FileTree</div></div>
+<div class="item"><div class="iname">Tree</div><div class="idesc">Árbol virtualizado sobre un <code>TreeModel</code> en el estado de la app.</div><div class="iapi">pub fn new(get: fn(&amp;S) -&gt; &amp;TreeModel&lt;T&gt;, get_mut: fn(&amp;mut S) -&gt; &amp;mut TreeModel&lt;T&gt;, label: fn(&amp;T) -&gt; &amp;str) -&gt; Self</div></div>
+<div class="item"><div class="iname">TreeItem</div><div class="idesc">Icono, etiqueta y contenido final de una fila del árbol.</div><div class="iapi">pub fn new(label: impl Into&lt;String&gt;) -&gt; TreeItem</div></div>
+<div class="item"><div class="iname">TreeKey</div><div class="idesc">Qué hizo una tecla sobre el <code>TreeModel</code>.</div><div class="iapi">pub enum TreeKey {</div></div>
+<div class="item"><div class="iname">TreeModel</div><div class="idesc">Nodos, carpetas abiertas, selección y cursor del árbol.</div><div class="iapi">pub fn new() -&gt; TreeModel&lt;T&gt;</div></div>
+<div class="item"><div class="iname">TreeRow</div><div class="idesc">Estado de una fila tal como la dibuja el árbol.</div><div class="iapi">pub fn new(id: &amp;str, depth: u32) -&gt; TreeRow&lt;'_&gt;</div></div>
+<div class="item"><div class="iname">TreeStyle</div><div class="idesc">Métricas y colores del árbol.</div><div class="iapi">pub fn from_kit(k: &amp;Kit) -&gt; TreeStyle</div></div>
+<div class="item"><div class="iname">file_icon</div><div class="idesc">Icono de archivo según su extensión.</div><div class="iapi">pub fn file_icon(name: &amp;str) -&gt; &amp;'static Icon</div></div>
+<div class="item"><div class="iname">natural_cmp</div><div class="idesc">Compara nombres como una persona: <code>file2</code> antes que <code>file10</code>.</div><div class="iapi">pub fn natural_cmp(a: &amp;str, b: &amp;str) -&gt; Ordering</div></div></div>
+
+<h3>Navegación <span class="count">15</span></h3>
+<div class="grid"><div class="item"><div class="iname">Breadcrumbs</div><div class="idesc">Ruta de segmentos; los anteriores pulsan y el último es la página.</div><div class="iapi">pub fn new() -&gt; Breadcrumbs</div></div>
+<div class="item"><div class="iname">SegmentedControl</div><div class="idesc">Segmentos iguales, cada uno del ancho que necesita la etiqueta más ancha.</div><div class="iapi">pub fn new&lt;S: AsRef&lt;str&gt;&gt;(labels: &amp;[S], selected: Option&lt;usize&gt;) -&gt; SegmentedControl</div></div>
+<div class="item"><div class="iname">Page</div><div class="idesc">Pantalla a ventana completa sin paneles laterales.</div><div class="iapi">pub fn new(main: El) -&gt; Page</div></div>
+<div class="item"><div class="iname">PaneState</div><div class="idesc">Ancho de un panel lateral y si se muestra.</div><div class="iapi">pub fn new(width: f32) -&gt; PaneState</div></div>
+<div class="item"><div class="iname">Sidebar</div><div class="idesc">Barra lateral: cabecera, lista con secciones y pie.</div><div class="iapi">pub fn new() -&gt; Sidebar</div></div>
+<div class="item"><div class="iname">SidebarHeader</div><div class="idesc">Cabecera de sección con título, count, disclosure y acción.</div><div class="iapi">pub fn new(title: impl Into&lt;String&gt;) -&gt; SidebarHeader</div></div>
+<div class="item"><div class="iname">SidebarRow</div><div class="idesc">Fila seleccionable con icono, etiqueta y detalle final.</div><div class="iapi">pub fn new(label: impl Into&lt;String&gt;) -&gt; SidebarRow</div></div>
+<div class="item"><div class="iname">SidebarSection</div><div class="idesc">Grupo de filas plegable.</div><div class="iapi">pub fn new(title: impl Into&lt;String&gt;) -&gt; SidebarSection</div></div>
+<div class="item"><div class="iname">SplitView</div><div class="idesc">Estructura de la app: main, sidebar, toolbar e inspector.</div><div class="iapi">pub fn new(main: El) -&gt; SplitView</div></div>
+<div class="item"><div class="iname">Toolbar</div><div class="idesc">Banda con contenido a la izquierda, título y controles a la derecha.</div><div class="iapi">pub fn new() -&gt; Toolbar</div></div>
+<div class="item"><div class="iname">TAB_HEIGHT</div><div class="idesc">Altura de la tira de pestañas, en puntos.</div><div class="iapi">pub const TAB_HEIGHT: f32 = 34.0;</div></div>
+<div class="item"><div class="iname">Tabs</div><div class="idesc">Tira de pestañas con selección y evento.</div><div class="iapi">pub fn new() -&gt; Tabs</div></div>
+<div class="item"><div class="iname">WindowTitlebar</div><div class="idesc">Barra de título para ventana borderless, con arrastre y botones.</div><div class="iapi">pub fn new(title: impl Into&lt;String&gt;) -&gt; WindowTitlebar</div></div>
+<div class="item"><div class="iname">SIDEBAR_WIDTH</div><div class="idesc">Ancho por defecto del sidebar del shell Win7.</div><div class="iapi">pub const SIDEBAR_WIDTH: f32 = 240.0;</div></div>
+<div class="item"><div class="iname">Win7WindowShell</div><div class="idesc">Marco de una ventana borderless de Windows 7.</div><div class="iapi">pub fn new(title: impl Into&lt;String&gt;) -&gt; Win7WindowShell</div></div></div>
+
+<h3>Feedback <span class="count">25</span></h3>
+<div class="grid"><div class="item"><div class="iname">AlertTone</div><div class="idesc">Rol del aviso: información, éxito, advertencia o peligro.</div><div class="iapi">pub enum AlertTone {</div></div>
+<div class="item"><div class="iname">Banner</div><div class="idesc">Aviso fijo dentro de una página: título, mensaje, acción y cierre.</div><div class="iapi">pub fn new(title: impl Into&lt;String&gt;) -&gt; Banner</div></div>
+<div class="item"><div class="iname">InlineAlert</div><div class="idesc">El mismo <code>Banner</code> con el nombre usado para avisos en línea.</div><div class="iapi">pub type InlineAlert = Banner;</div></div>
+<div class="item"><div class="iname">Badge</div><div class="idesc">Etiqueta corta de estado o categoría sobre fondo teñido.</div><div class="iapi">pub fn new(label: impl Into&lt;String&gt;) -&gt; Badge</div></div>
+<div class="item"><div class="iname">BadgeSize</div><div class="idesc">Tamaño de badge o tag.</div><div class="iapi">pub enum BadgeSize {</div></div>
+<div class="item"><div class="iname">BadgeTone</div><div class="idesc">Color semántico del badge, chip o tag.</div><div class="iapi">pub enum BadgeTone {</div></div>
+<div class="item"><div class="iname">BadgeVariant</div><div class="idesc">Variante visual del badge, por ejemplo <code>Accent</code>.</div><div class="iapi">pub enum BadgeVariant {</div></div>
+<div class="item"><div class="iname">Divider</div><div class="idesc">Regla de 1 punto, horizontal o vertical.</div><div class="iapi">pub fn horizontal() -&gt; Divider</div></div>
+<div class="item"><div class="iname">DotStatus</div><div class="idesc">Estado que informa un <code>StatusDot</code>.</div><div class="iapi">pub fn word(self) -&gt; &amp;'static str</div></div>
+<div class="item"><div class="iname">Kbd</div><div class="idesc">Atajo dibujado como tecla de Windows 7: <code>Kbd::new(&quot;Ctrl+S&quot;)</code>.</div><div class="iapi">pub fn new(keys: impl Into&lt;String&gt;) -&gt; Kbd</div></div>
+<div class="item"><div class="iname">StatusDot</div><div class="idesc">Disco de estado con etiqueta opcional.</div><div class="iapi">pub fn new(status: DotStatus) -&gt; StatusDot</div></div>
+<div class="item"><div class="iname">Tag</div><div class="idesc">Chip de filtro con texto y un <code>×</code> opcional para quitarlo.</div><div class="iapi">pub fn new(label: impl Into&lt;String&gt;) -&gt; Tag</div></div>
+<div class="item"><div class="iname">EmptyState</div><div class="idesc">Bloque para un panel vacío: icono, título, descripción y acción.</div><div class="iapi">pub fn new(title: impl Into&lt;String&gt;) -&gt; EmptyState</div></div>
+<div class="item"><div class="iname">Loader</div><div class="idesc">Anillo tenue con un arco, de 16 puntos por defecto.</div><div class="iapi">pub fn new() -&gt; Loader</div></div>
+<div class="item"><div class="iname">Progress</div><div class="idesc">Barra lineal con etiqueta y valor opcionales.</div><div class="iapi">pub fn new(value: Option&lt;f32&gt;) -&gt; Progress</div></div>
+<div class="item"><div class="iname">ProgressCircle</div><div class="idesc">Anillo pequeño que se llena en sentido horario.</div><div class="iapi">pub fn new(value: f32) -&gt; ProgressCircle</div></div>
+<div class="item"><div class="iname">Spinner</div><div class="idesc">Cuadrícula de pulsos 4×4.</div><div class="iapi">pub fn new() -&gt; Spinner</div></div>
+<div class="item"><div class="iname">ProgressBar</div><div class="idesc">Barra de progreso determinada con título y pista.</div><div class="iapi">pub fn new(value: f32) -&gt; ProgressBar</div></div>
+<div class="item"><div class="iname">ProgressTone</div><div class="idesc">Rol de color del relleno de <code>ProgressBar</code>.</div><div class="iapi">pub enum ProgressTone {</div></div>
+<div class="item"><div class="iname">StepIndicator</div><div class="idesc">Un paso del <code>Stepper</code>: nombre, estado y contexto.</div><div class="iapi">pub fn new(label: impl Into&lt;String&gt;) -&gt; StepIndicator</div></div>
+<div class="item"><div class="iname">StepState</div><div class="idesc">Cuánto ha avanzado un paso.</div><div class="iapi">pub fn word(self) -&gt; &amp;'static str</div></div>
+<div class="item"><div class="iname">Stepper</div><div class="idesc">Pasos en una fila unidos por conectores de 2 puntos.</div><div class="iapi">pub fn new() -&gt; Stepper</div></div>
+<div class="item"><div class="iname">StatusBar</div><div class="idesc">Banda inferior con grupo izquierdo flexible y grupo derecho fijo.</div><div class="iapi">pub fn new() -&gt; StatusBar</div></div>
+<div class="item"><div class="iname">Toast</div><div class="idesc">Aviso temporal con tono, descripción, icono y acciones.</div><div class="iapi">pub fn new(key: impl Into&lt;String&gt;, title: impl Into&lt;String&gt;) -&gt; Toast</div></div>
+<div class="item"><div class="iname">ToastRegion</div><div class="idesc">Pila inferior derecha donde viven los toasts.</div><div class="iapi">pub fn new() -&gt; ToastRegion</div></div></div>
+
+<h3>Superposición <span class="count">14</span></h3>
+<div class="grid"><div class="item"><div class="iname">Dialog</div><div class="idesc">Diálogo modal con clave, título, cuerpo, acciones y cierre.</div><div class="iapi">pub fn new(key: impl Into&lt;String&gt;, title: impl Into&lt;String&gt;) -&gt; Self</div></div>
+<div class="item"><div class="iname">Menu</div><div class="idesc">Menú desplegable: <code>Menu::new(&quot;file&quot;).trigger(btn).item(..).build(&amp;kit, &amp;mut layer)</code>.</div><div class="iapi">pub fn new(key: impl Into&lt;String&gt;) -&gt; Menu</div></div>
+<div class="item"><div class="iname">MenuEntry</div><div class="idesc">Entrada de un menú; puede contener submenú.</div><div class="iapi">pub fn item(i: MenuItem) -&gt; MenuEntry</div></div>
+<div class="item"><div class="iname">MenuItem</div><div class="idesc">Fila de menú con icono, atajo, descripción y estado.</div><div class="iapi">pub fn new(label: impl Into&lt;String&gt;) -&gt; MenuItem</div></div>
+<div class="item"><div class="iname">context_menu</div><div class="idesc">Menú en la posición de un clic secundario.</div><div class="iapi">pub fn context_menu(key: impl Into&lt;String&gt;, trigger: El, point: Option&lt;PointerPress&gt;) -&gt; Menu</div></div>
+<div class="item"><div class="iname">HoverCard</div><div class="idesc">Vista previa rica anclada bajo su disparador.</div><div class="iapi">pub fn new(key: impl Into&lt;String&gt;) -&gt; HoverCard</div></div>
+<div class="item"><div class="iname">Placement</div><div class="idesc">Posición de un overlay respecto a su disparador.</div><div class="iapi">pub fn scrim&lt;S: 'static&gt;(key: impl Into&lt;String&gt;, close: impl Fn(&amp;mut S) + 'static) -&gt; El</div></div>
+<div class="item"><div class="iname">Popover</div><div class="idesc">Popover con título y contenido fuera del árbol del disparador.</div><div class="iapi">pub fn new(key: impl Into&lt;String&gt;) -&gt; Popover</div></div>
+<div class="item"><div class="iname">Tooltip</div><div class="idesc">Tooltip con texto, estilo y estado de apertura.</div><div class="iapi">pub fn new(key: impl Into&lt;String&gt;) -&gt; Tooltip</div></div>
+<div class="item"><div class="iname">TooltipAppearance</div><div class="idesc">Rol de color del tooltip.</div><div class="iapi">pub enum TooltipAppearance {</div></div>
+<div class="item"><div class="iname">TooltipStyle</div><div class="idesc">Superficie, padding, tipografía y resorte de entrada del tooltip.</div><div class="iapi">pub fn from_kit(k: &amp;Kit, appearance: TooltipAppearance) -&gt; TooltipStyle</div></div>
+<div class="item"><div class="iname">body_text</div><div class="idesc">Texto que hereda la tipografía de la página.</div><div class="iapi">pub fn body_text(k: &amp;Kit, s: impl Into&lt;String&gt;) -&gt; El</div></div>
+<div class="item"><div class="iname">overlay_text</div><div class="idesc">Texto dentro de superficies de overlay.</div><div class="iapi">pub fn overlay_text(k: &amp;Kit, s: impl Into&lt;String&gt;) -&gt; El</div></div>
+<div class="item"><div class="iname">scrim</div><div class="idesc">Destino de pulsación a pantalla completa bajo un overlay abierto.</div><div class="iapi">pub fn scrim&lt;S: 'static&gt;(key: impl Into&lt;String&gt;, close: impl Fn(&amp;mut S) + 'static) -&gt; El</div></div></div>
+
+<h3>Layout <span class="count">8</span></h3>
+<div class="grid"><div class="item"><div class="iname">Accordion</div><div class="idesc">Sección plegable con varios <code>AccordionItem</code>; el cuerpo se construye solo al abrir.</div><div class="iapi">pub fn new() -&gt; Accordion</div></div>
+<div class="item"><div class="iname">AccordionItem</div><div class="idesc">Un elemento dentro de <code>Accordion</code>.</div><div class="iapi">pub fn new(title: impl Into&lt;String&gt;) -&gt; AccordionItem</div></div>
+<div class="item"><div class="iname">Disclosure</div><div class="idesc">Un expándible simple; el cuerpo existe solo mientras está abierto.</div><div class="iapi">pub fn new(title: impl Into&lt;String&gt;, open: bool) -&gt; Disclosure</div></div>
+<div class="item"><div class="iname">Card</div><div class="idesc">Tarjeta con título, descripción, acento y acción opcional.</div><div class="iapi">pub fn new() -&gt; Card</div></div>
+<div class="item"><div class="iname">Collapsible</div><div class="idesc">Contenedor plegable de una sola sección.</div><div class="iapi">pub fn new(title: impl Into&lt;String&gt;, open: bool) -&gt; Collapsible</div></div>
+<div class="item"><div class="iname">ScrollBar</div><div class="idesc">Barra de desplazamiento vertical sobre un viewport.</div><div class="iapi">pub trait ScrollBar<br>fn scroll_bar(self, k: &amp;Kit) -&gt; El;<br>fn scroll_bar_styled(self, style: ScrollBarStyle) -&gt; El;</div></div>
+<div class="item"><div class="iname">ScrollBarStyle</div><div class="idesc">Apariencia del pulgar en reposo, hover y arrastre.</div><div class="iapi">pub fn from_kit(k: &amp;Kit) -&gt; Self</div></div>
+<div class="item"><div class="iname">scroll_bar</div><div class="idesc">Envuelve un viewport con una barra vertical que sigue la preferencia del sistema.</div><div class="iapi">pub fn scroll_bar(k: &amp;Kit, area: &amp;str, key: &amp;str, viewport: El) -&gt; El</div></div></div>
+
+<h3>Texto <span class="count">14</span></h3>
+<div class="grid"><div class="item"><div class="iname">fmt_bytes</div><div class="idesc">Bytes en la unidad más corta: <code>&quot;512 B&quot;</code>, <code>&quot;13.2 MB&quot;</code>.</div><div class="iapi">pub fn fmt_bytes(bytes: u64) -&gt; String</div></div>
+<div class="item"><div class="iname">fmt_currency</div><div class="idesc">Moneda con coma decimal y puntos de millar: <code>&quot;$ 12.450,50&quot;</code>.</div><div class="iapi">pub fn fmt_currency(amount: f64, symbol: &amp;str, decimals: usize) -&gt; String</div></div>
+<div class="item"><div class="iname">fmt_duration_ms</div><div class="idesc">Duración como la muestra una barra de estado: <code>&quot;14 ms&quot;</code>, <code>&quot;2.3 s&quot;</code>.</div><div class="iapi">pub fn fmt_duration_ms(ms: u64) -&gt; String</div></div>
+<div class="item"><div class="iname">fmt_number_es</div><div class="idesc">Número con miles separados por puntos: <code>1234567</code> → <code>&quot;1.234.567&quot;</code>.</div><div class="iapi">pub fn fmt_number_es(n: i64) -&gt; String</div></div>
+<div class="item"><div class="iname">fmt_percent</div><div class="idesc">Proporción como porcentaje: <code>fmt_percent(0.845, 1)</code> → <code>&quot;84.5%&quot;</code>.</div><div class="iapi">pub fn fmt_percent(ratio: f32, decimals: usize) -&gt; String</div></div>
+<div class="item"><div class="iname">truncate_ellipsis</div><div class="idesc">Corta a <code>max_chars</code> caracteres y añade <code>…</code>.</div><div class="iapi">pub fn truncate_ellipsis(s: &amp;str, max_chars: usize) -&gt; String</div></div>
+<div class="item"><div class="iname">Case</div><div class="idesc">Sensibilidad a mayúsculas en la búsqueda de Markdown.</div><div class="iapi">pub fn find(src: &amp;str, query: &amp;str, case: Case) -&gt; Vec&lt;Vec&lt;Range&lt;usize&gt;&gt;&gt;</div></div>
+<div class="item"><div class="iname">DiagramFrame</div><div class="idesc">Marco que envuelve un diagrama de Markdown.</div><div class="iapi">pub struct DiagramFrame&lt;'a&gt; {</div></div>
+<div class="item"><div class="iname">Highlight</div><div class="idesc">Cómo se pinta un rango de bytes resaltado en Markdown.</div><div class="iapi">pub fn new() -&gt; Highlight</div></div>
+<div class="item"><div class="iname">Markdown</div><div class="idesc">Fuente Markdown como elemento, con búsqueda y selección.</div><div class="iapi">pub fn new(src: impl Into&lt;String&gt;) -&gt; Markdown</div></div>
+<div class="item"><div class="iname">MarkdownStyle</div><div class="idesc">Apariencia del Markdown.</div><div class="iapi">pub fn from_kit(k: &amp;Kit) -&gt; MarkdownStyle</div></div>
+<div class="item"><div class="iname">Note</div><div class="idesc">Nota Markdown con bloques estructurados y callouts.</div><div class="iapi">pub fn new(source: &amp;'a str) -&gt; Self</div></div>
+<div class="item"><div class="iname">TextScale</div><div class="idesc">Los doce tokens tipográficos generados desde un ratio.</div><div class="iapi">pub fn new(base: f32, ratio: f32) -&gt; TextScale</div></div>
+<div class="item"><div class="iname">type_scale</div><div class="idesc">Escala con cuerpo <code>base</code> como conjunto plano de tokens <code>Type</code>.</div><div class="iapi">pub fn type_scale(base: f32, ratio: f32) -&gt; Type</div></div></div>
+
+<h3>Utilidades <span class="count">24</span></h3>
+<div class="grid"><div class="item"><div class="iname">Elevation</div><div class="idesc">Tokens de elevación como capas de sombra.</div><div class="iapi">pub struct Elevation {</div></div>
+<div class="item"><div class="iname">Glyphs</div><div class="idesc">Glifos pequeños que dibujan los componentes.</div><div class="iapi">pub struct Glyphs {</div></div>
+<div class="item"><div class="iname">Kit</div><div class="idesc">Conjunto de tokens semánticos que lee cada componente.</div><div class="iapi">pub fn interactive(&amp;self, e: El) -&gt; El</div></div>
+<div class="item"><div class="iname">Motion</div><div class="idesc">Tokens de movimiento para controles, overlays y disclosures.</div><div class="iapi">pub struct Motion {</div></div>
+<div class="item"><div class="iname">Palette</div><div class="idesc">Colores semánticos del tema.</div><div class="iapi">pub struct Palette {</div></div>
+<div class="item"><div class="iname">Radius</div><div class="idesc">Radios <code>xs/sm/md/lg/xl</code>.</div><div class="iapi">pub struct Radius {</div></div>
+<div class="item"><div class="iname">StateColors</div><div class="idesc">Colores de un rol de estado: success, warning, danger, info.</div><div class="iapi">pub struct StateColors {</div></div>
+<div class="item"><div class="iname">Type</div><div class="idesc">Escala tipográfica semántica y el conjunto plano de 13 tokens.</div><div class="iapi">pub fn caption(&amp;self) -&gt; TextStyle</div></div>
+<div class="item"><div class="iname">PaletteFocus</div><div class="idesc">De dónde toma <code>Kit::from_palette_focus</code> el color del anillo de foco.</div><div class="iapi">pub enum PaletteFocus {</div></div>
+<div class="item"><div class="iname">PaletteSeed</div><div class="idesc">Tres colores opacos de los que deriva <code>Kit::from_palette</code> los tokens.</div><div class="iapi">pub struct PaletteSeed {</div></div>
+<div class="item"><div class="iname">AppStorage</div><div class="idesc">Mapa plano de preferencias escrito de forma atómica.</div><div class="iapi">pub fn for_app(app: impl AsRef&lt;str&gt;) -&gt; AppStorage</div></div>
+<div class="item"><div class="iname">KEY_ACCENT</div><div class="idesc">Clave donde se guarda <code>WindowPrefs::accent</code>.</div><div class="iapi">pub const KEY_ACCENT: &amp;str = &quot;window.accent&quot;;</div></div>
+<div class="item"><div class="iname">KEY_THEME</div><div class="idesc">Clave donde se guarda <code>WindowPrefs::theme</code>.</div><div class="iapi">pub const KEY_THEME: &amp;str = &quot;window.theme&quot;;</div></div>
+<div class="item"><div class="iname">Theme</div><div class="idesc">Apariencia elegida: claro, oscuro o la del sistema.</div><div class="iapi">pub fn from_name(name: &amp;str) -&gt; Option&lt;Theme&gt;</div></div>
+<div class="item"><div class="iname">WindowPrefs</div><div class="idesc">Preferencias de la ventana: tema, acento, densidad, texto, sidebar y pestaña.</div><div class="iapi">pub fn load(storage: &amp;AppStorage) -&gt; WindowPrefs</div></div>
+<div class="item"><div class="iname">accent_from_name</div><div class="idesc">Convierte un nombre guardado en <code>Win7Accent</code>; desconocido → <code>None</code>.</div><div class="iapi">pub fn accent_from_name(name: &amp;str) -&gt; Option&lt;Win7Accent&gt;</div></div>
+<div class="item"><div class="iname">accent_name</div><div class="idesc">Nombre guardado de un <code>Win7Accent</code>.</div><div class="iapi">pub const fn accent_name(accent: Win7Accent) -&gt; &amp;'static str</div></div>
+<div class="item"><div class="iname">density_from_name</div><div class="idesc">Convierte un nombre guardado en <code>Density</code>; desconocido → <code>None</code>.</div><div class="iapi">pub fn density_from_name(name: &amp;str) -&gt; Option&lt;Density&gt;</div></div>
+<div class="item"><div class="iname">density_name</div><div class="idesc">Nombre guardado de una densidad.</div><div class="iapi">pub const fn density_name(density: Density) -&gt; &amp;'static str</div></div>
+<div class="item"><div class="iname">font_scale_from_name</div><div class="idesc">Convierte un nombre guardado en <code>FontScale</code>; desconocido → <code>None</code>.</div><div class="iapi">pub fn font_scale_from_name(name: &amp;str) -&gt; Option&lt;FontScale&gt;</div></div>
+<div class="item"><div class="iname">font_scale_name</div><div class="idesc">Nombre guardado de una escala de texto.</div><div class="iapi">pub const fn font_scale_name(scale: FontScale) -&gt; &amp;'static str</div></div>
+<div class="item"><div class="iname">Density</div><div class="idesc">Qué tan juntos están radios y alturas de fila.</div><div class="iapi">pub enum Density {</div></div>
+<div class="item"><div class="iname">FontScale</div><div class="idesc">Qué tan grande se dibuja la escala tipográfica.</div><div class="iapi">pub enum FontScale {</div></div>
+<div class="item"><div class="iname">Win7Accent</div><div class="idesc">Los siete esquemas de acento, uno por familia de tono OKLCH.</div><div class="iapi">pub enum Win7Accent {</div></div></div>
+<h3>Módulos nuevos exportados con glob <span class="tag-new">nuevo</span></h3>
+<p><code>calendar</code>, <code>chart</code>, <code>command_palette</code>, <code>date</code>, <code>high_contrast</code>, <code>i18n</code>, <code>license</code>, <code>pos</code>, <code>single_instance</code>, <code>store</code>, <code>wizard</code>, <code>auth</code>, <code>crud</code>, <code>csv</code>. Sus símbolos se documentan en <a href="#datos">Datos y distribución</a>; las firmas de los módulos que ya tienen código salen del archivo.</p>
+</section>
+<section id="ejemplos">
+<h2>Ejemplos</h2>
+<p>Snippets tomados o adaptados de <code>examples/win7-verify/src/main.rs</code>, <code>templates/win7-app/presets/*.rs</code> y, cuando el componente no aparece en esos archivos, de <code>examples/kit-gallery/src/stories/</code>. Cada bloque dice su origen.</p>
+<h3>Button <span class="small">win7-verify · galería moderna</span></h3>
+<figure class="code"><figcaption>examples/win7-verify/src/main.rs:664-725</figcaption><pre><code>row().key(&quot;gal-buttons&quot;).gap(10.0).center_y()
+    .child(Button::accent(&quot;Guardar&quot;).control_size(ControlSize::ExtraLarge).on_press(gallery_save).build(k).key(&quot;gal-btn-primary&quot;))
+    .child(Button::new(&quot;Exportar&quot;).variant(ButtonVariant::Neutral).build(k).key(&quot;gal-btn-secondary&quot;))
+    .child(Button::new(&quot;Restablecer&quot;).variant(ButtonVariant::Ghost).build(k).key(&quot;gal-btn-ghost&quot;))
+    .child(Button::danger(&quot;Eliminar&quot;).on_press(gallery_delete).build(k).key(&quot;gal-btn-danger&quot;))</code></pre></figure>
+<figure><img src="assets/buttons.png" alt="Fila de botones recortada de la galería real."><figcaption>Fila de botones recortada de la galería real.</figcaption></figure>
+<figure><img src="assets/buttons-dark.png" alt="La misma fila de botones en modo oscuro."><figcaption>La misma fila de botones en modo oscuro, recortada de gallery-dark.png.</figcaption></figure>
+<h3>TextInput <span class="small">preset crud</span></h3>
+<figure class="code"><figcaption>templates/win7-app/presets/crud.rs:60-68</figcaption><pre><code>let search = TextInput::new(&amp;s.query)
+    .placeholder(&quot;Buscar tareas...&quot;)
+    .label(&quot;Buscar tareas&quot;)
+    .on_edit(|st: &amp;mut State| &amp;mut st.query)
+    .on_change(|st: &amp;mut State, _| st.notice = &quot;Busqueda actualizada&quot;.to_owned())
+    .width(None)
+    .build(&amp;k)
+    .key(&quot;search&quot;);</code></pre></figure>
+<figure><img src="assets/fields.png" alt="Campos de texto e interruptores, captura real."><figcaption>Campos de texto e interruptores, captura real.</figcaption></figure>
+<h3>Table <span class="small">preset dashboard</span></h3>
+<figure class="code"><figcaption>templates/win7-app/presets/dashboard.rs:151-171 (fragmento)</figcaption><pre><code>let table = Table::new(table_state, table_state_mut, row_count, row_id)
+    .name(&quot;Actividad reciente&quot;)
+    .column(TableColumn::new(&quot;job&quot;, &quot;Trabajo&quot;).flex(2.0).min(120.0).sortable())
+    .column(TableColumn::new(&quot;status&quot;, &quot;Estado&quot;).width(110.0).sortable())
+    .zebra(true)
+    .cell(|s: &amp;State, i, col| match col {
+        &quot;job&quot; =&gt; Cell::text(s.jobs[i].name),
+        _ =&gt; Cell::text(format!(&quot;{} ms&quot;, s.jobs[i].ms)).mono(),
+    })
+    .on_sort(|s: &amp;mut State, col, dir, _| { /* ordena segun col y dir.apply(ord) */ })
+    .build(s, &amp;k)
+    .grow(1.0);</code></pre></figure>
+<h3>Select <span class="small">preset crm</span></h3>
+<figure class="code"><figcaption>templates/win7-app/presets/crm.rs:1026-1040 (fragmento)</figcaption><pre><code>let stage = Select::new(&quot;stage&quot;, &amp;STAGE_LABELS)
+    .label(&quot;Etapa&quot;)
+    .current(Some(contact.stage.label()))
+    .open(state.stage_open)
+    .on_toggle(|state: &amp;mut State| state.stage_open = !state.stage_open)
+    .on_close(|state: &amp;mut State| state.stage_open = false)
+    .on_choose(|state: &amp;mut State, value: &amp;str, _: &amp;mut Tx| { /* aplica etapa */ })
+    .build(k, layers);</code></pre></figure>
+<h3>Badge y StatusDot <span class="small">win7-verify · pestañas de control</span></h3>
+<figure class="code"><figcaption>examples/win7-verify/src/main.rs:760,1236 y 1038 (adaptado)</figcaption><pre><code>Badge::new(&quot;AA&quot;).variant(BadgeVariant::Accent).build(k).key(&quot;type-badge&quot;)
+Badge::new(&quot;96 DPI&quot;).tone(BadgeTone::Neutral).build(k).key(&quot;type-dpi&quot;)
+StatusDot::new(DotStatus::Online).label(&quot;En línea&quot;).build(k)</code></pre></figure>
+<figure><img src="assets/badges-states.png" alt="Etiquetas, estados y atajos de la pestaña Controles."><figcaption>Etiquetas, estados y atajos de la pestaña Controles.</figcaption></figure>
+<h3>Tabs <span class="small">win7-verify</span></h3>
+<figure class="code"><figcaption>examples/win7-verify/src/main.rs:1022-1034</figcaption><pre><code>Tabs::new()
+    .tab(&quot;general&quot;, &quot;General&quot;)
+    .tab(&quot;avanzado&quot;, &quot;Avanzado&quot;)
+    .tab(&quot;registro&quot;, &quot;Registro&quot;)
+    .active(match state.demo_tab { 1 =&gt; &quot;avanzado&quot;, 2 =&gt; &quot;registro&quot;, _ =&gt; &quot;general&quot; })
+    .label(&quot;Secciones del demo&quot;)
+    .on_select::&lt;State&gt;(pick_demo_tab)
+    .build(k)
+    .key(&quot;ctl-tabs&quot;);</code></pre></figure>
+<figure><img src="assets/tabs-crop.png" alt="La tira de pestañas real."><figcaption>La tira de pestañas real.</figcaption></figure>
+<h3>Card <span class="small">kit-gallery · stories/display.rs</span></h3>
+<figure class="code"><figcaption>examples/kit-gallery/src/stories/display.rs:7-15</figcaption><pre><code>let mut c = Card::new()
+    .title(&quot;Card title&quot;, icon)
+    .description(&quot;Small supporting text.&quot;)
+    .action(Button::new(&quot;Action&quot;).build(k));
+if let Some(a) = accent { c = c.accent(a); }
+c.build(k)</code></pre></figure>
+<h3>Dialog <span class="small">kit-gallery · stories.rs</span></h3>
+<figure class="code"><figcaption>examples/kit-gallery/src/stories.rs:259-264 (fragmento)</figcaption><pre><code>Dialog::new(&quot;dialog-fit&quot;, &quot;Delete item?&quot;)
+    .description(&quot;This cannot be undone.&quot;)
+    .width(400.0).fit()
+    .open(is_open(s, &quot;dialog-fit&quot;))
+    .on_close(close)
+    .child(actions)
+    .build(k, layer);</code></pre></figure>
+<h3>Toast <span class="small">kit-gallery · stories/overlays.rs</span></h3>
+<figure class="code"><figcaption>examples/kit-gallery/src/stories/overlays.rs:234-242 (fragmento)</figcaption><pre><code>let t = Toast::new(&quot;download&quot;, &quot;Download started...&quot;)
+    .description(&quot;23% · 2 min left&quot;)
+    .icon(k, &amp;DOWNLOAD)
+    .closable()
+    .build(k);
+layer.push(ToastRegion::new().toast(t).build(k));</code></pre></figure>
+<h3>Menu <span class="small">kit-gallery · stories/overlays.rs</span></h3>
+<figure class="code"><figcaption>examples/kit-gallery/src/stories/overlays.rs:41-56 (fragmento)</figcaption><pre><code>Menu::new(&quot;menu&quot;)
+    .trigger(menu_button(k, &quot;Open menu&quot;, &quot;menu&quot;, open))
+    .item(MenuItem::new(&quot;New file&quot;).on_select(close))
+    .item(MenuItem::new(&quot;Open file&quot;).on_select(close))
+    .separator()
+    .item(MenuItem::new(&quot;Print&quot;).disabled(true))
+    .open(open)
+    .on_close(close)
+    .build(k, layer)</code></pre></figure>
+<h3>Slider <span class="small">win7-verify · modern-controls</span></h3>
+<figure class="code"><figcaption>examples/win7-verify/src/main.rs:896-905</figcaption><pre><code>Slider::new(state.volume)
+    .range(0.0, 100.0)
+    .step(1.0)
+    .width(150.0)
+    .label(&quot;Volumen&quot;)
+    .show_value(true)
+    .on_change::&lt;State&gt;(set_volume)
+    .build(k)
+    .key(&quot;ctl-slider&quot;);</code></pre></figure>
+<figure><img src="assets/progress-and-steps.png" alt="Progreso y pasos de la pestaña Controles."><figcaption>Progreso y pasos de la pestaña Controles.</figcaption></figure>
+<h3>StatusBar <span class="small">win7-verify</span></h3>
+<figure class="code"><figcaption>examples/win7-verify/src/main.rs:1465-1474</figcaption><pre><code>StatusBar::new()
+    .left(format!(&quot;Perfil: {} · Estado: {} · {} clics&quot;, profile_name(state.profile), if state.active { &quot;ON&quot; } else { &quot;OFF&quot; }, state.counter))
+    .badge(theme, theme_badge)
+    .right(&quot;CPU + GDI · 96 DPI&quot;)
+    .build(k)</code></pre></figure>
+<figure><img src="assets/status-bar.png" alt="Barra de estado recortada de la galería."><figcaption>Barra de estado recortada de la galería.</figcaption></figure>
+</section>
+<section id="plataforma">
+<h2>Plataforma</h2>
+<p>API de <code>crates/rune/src</code>. Todas las firmas salen del código fuente; los ejemplos son de tres líneas.</p>
+<h3>Ventanas múltiples</h3>
+<p><code>pub fn run_windows&lt;I: IntoIterator&lt;Item: Into&lt;AnyWindowSpec&gt;&gt;&gt;(factory: impl FnOnce(&amp;[Display]) -&gt; I + 'static)</code> · <code>crates/rune/src/tooling.rs:191</code></p>
+<figure class="code"><figcaption>firma de tooling.rs:191; ejemplo adaptado</figcaption><pre><code>rune::run_windows(|_| vec![
+    WindowSpec::new(&quot;main&quot;, AppSpec::new(&quot;Main&quot;, (720.0, 520.0), S::default, view)),
+    WindowSpec::new(&quot;ayuda&quot;, AppSpec::new(&quot;Ayuda&quot;, (420.0, 300.0), H::default, help)),
+]);</code></pre></figure>
+<h3>Diálogos nativos</h3>
+<p><code>Tx::open_file(options: FileDialogOptions, on_answer: impl FnOnce(&amp;mut S, FileDialogResult, &amp;mut Tx))</code> · <code>file_dialog.rs:205</code>. <code>save_file</code> en 210 y <code>open_folder</code> en 217, misma firma.</p>
+<figure class="code"><figcaption>firma de file_dialog.rs:205</figcaption><pre><code>tx.open_file(FileDialogOptions::new(), |s: &amp;mut State, result, _| {
+    if let Ok(Some(path)) = result { s.archivo = path; }
+});</code></pre></figure>
+<h3>Clipboard</h3>
+<p><code>Tx::copy(text)</code>, <code>Tx::copy_rich(content: ClipboardContent)</code>, <code>Tx::read_clipboard(f)</code> · <code>clipboard/tx.rs:19,34,64</code>. <code>ClipboardContent::new(text).with_html(..).with_rtf(..)</code> · <code>clipboard/content.rs:41-45</code>.</p>
+<figure class="code"><figcaption>firmas de clipboard/tx.rs y clipboard/content.rs</figcaption><pre><code>tx.copy(&quot;texto plano&quot;);
+tx.copy_rich(ClipboardContent::new(&quot;etiqueta&quot;).with_html(&quot;&lt;b&gt;etiqueta&lt;/b&gt;&quot;).with_rtf(&quot;{\\b etiqueta}&quot;));
+tx.read_clipboard(|s, content, _| s.pegado = content.text.clone());</code></pre></figure>
+<h3>Bandeja del sistema</h3>
+<p><code>Tray::new(spec: TraySpec, on_event: impl Fn(TrayEvent) + Send + Sync + 'static) -&gt; Result&lt;Tray, TrayError&gt;</code> · <code>tray.rs:91</code>. <code>TraySpec::new</code> en 64, <code>TrayItem::action</code> en 35.</p>
+<figure class="code"><figcaption>firmas de tray.rs:24-91</figcaption><pre><code>let spec = TraySpec::new(&quot;app&quot;, &quot;Mi App&quot;, TrayIcon::rgba(16, 16, pixeles))
+    .menu(vec![TrayItem::action(&quot;salir&quot;, &quot;Salir&quot;)]);
+let bandeja = Tray::new(spec, |event| { /* maneja el evento */ }).unwrap();</code></pre></figure>
+<h3>Atajos globales</h3>
+<p><code>App::global_shortcut(self, accelerator: &amp;str, handler: fn(&amp;mut S, &amp;mut Tx)) -&gt; Self</code> · <code>shortcuts/mod.rs:109</code>. También <code>register_shortcut</code> en 129.</p>
+<figure class="code"><figcaption>firma de shortcuts/mod.rs:109</figcaption><pre><code>App::new(AppSpec::new(&quot;App&quot;, (720.0, 520.0), S::default, view))
+    .global_shortcut(&quot;Ctrl+Shift+N&quot;, |s: &amp;mut S, tx: &amp;mut Tx| s.nuevo())
+    .run();</code></pre></figure>
+<h3>Drag &amp; drop de archivos</h3>
+<p><code>El::on_drop_files(f: impl Fn(&amp;mut S, &amp;[PathBuf], &amp;mut Tx))</code> · <code>el/drop.rs:63</code>. <code>accepts_extensions</code> y <code>on_drop_hover</code> en el mismo archivo.</p>
+<figure class="code"><figcaption>firma de el/drop.rs:63-85 (doc del crate)</figcaption><pre><code>el().on_drop_files(|s: &amp;mut State, files, _| s.archivos.extend_from_slice(files))
+   .accepts_extensions(&amp;[&quot;png&quot;, &quot;jpg&quot;])
+   .on_drop_hover(|s: &amp;mut State, over, _| s.resaltando = over)</code></pre></figure>
+<h3>open_url</h3>
+<p><code>Tx::open_url(&amp;mut self, url: &amp;str) -&gt; Result&lt;(), OpenUrlError&gt;</code> · <code>el/tx.rs:230</code>. <code>open_url_same_tab</code> en 240.</p>
+<figure class="code"><figcaption>firma de el/tx.rs:230</figcaption><pre><code>if let Err(e) = tx.open_url(&quot;https://ejemplo.invalid/docs&quot;) {
+    s.aviso = e.to_string();
+}</code></pre></figure>
+<figure><img src="assets/pagination.png" alt="Ruta y paginación de la pestaña Controles."><figcaption>Ruta y paginación de la pestaña Controles.</figcaption></figure>
+</section>
+<section id="datos">
+<h2>Datos y distribución</h2>
+<h3>Lo que ya está en el árbol</h3>
+<p><code>AppStorage</code> guarda un mapa plano <code>clave=valor</code> en <code>%APPDATA%\&lt;app&gt;\prefs.cfg</code>. Cada escritura va a <code>prefs.cfg.tmp</code>, se hace <code>sync_all()</code> y se renombra: un corte de luz deja el archivo viejo o el nuevo, nunca medio.</p>
+<figure class="code"><figcaption>crates/rune-kit/src/persistence.rs · firmas reales</figcaption><pre><code>pub fn for_app(app: impl AsRef&lt;str&gt;) -&gt; AppStorage
+pub fn at_path(path: impl Into&lt;PathBuf&gt;) -&gt; AppStorage
+pub fn get(&amp;self, key: &amp;str) -&gt; Option&lt;String&gt;
+pub fn get_bool(&amp;self, key: &amp;str, fallback: bool) -&gt; bool
+pub fn set(&amp;self, key: impl AsRef&lt;str&gt;, value: impl AsRef&lt;str&gt;)
+pub fn save(&amp;self) -&gt; io::Result&lt;()&gt;</code></pre></figure>
+<p><code>WindowPrefs</code> es el conjunto de claves de la ventana: tema, acento, densidad, escala de texto, ancho del sidebar y última pestaña. <code>load(&amp;storage)</code>, <code>save(&amp;storage)</code> y <code>to_kit()</code> convierten los nombres guardados en un <code>Kit</code>. Los valores desconocidos caen al default de esa clave sola.</p>
+<h3>Módulos nuevos: estado y API <span class="tag-new">nuevo</span></h3>
+<p><code>date</code>, <code>calendar</code>, <code>chart</code>, <code>command_palette</code>, <code>wizard</code>, <code>i18n</code>, <code>license</code>, <code>auth</code>, <code>crud</code> y <code>csv</code> ya tienen código en el árbol: sus firmas se leyeron del archivo. <code>pos</code> tiene API confirmada por su agente, pero el archivo seguía vacío al revisar. <code>single_instance</code> y <code>high_contrast</code> están implementados en la rama <code>wt-hc</code>: sus firmas se leyeron de ese árbol y el principal todavía los tiene vacíos. <code>store</code> sigue en integración. La tabla dice el estado de cada módulo; abajo, solo los reales llevan firmas y ejemplo.</p>
+<div class="tscroll"><table><thead><tr><th>Módulo</th><th>Propósito</th><th>Símbolos</th><th>Estado</th></tr></thead><tbody>
+<tr><td>Fechas</td><td>Calendario y selección de fechas</td><td><code>Date</code>, <code>Weekday</code>, <code>DateRange</code>, <code>Calendar</code>, <code>CalendarState</code>, <code>DatePicker</code></td><td>Real</td></tr>
+<tr><td>Gráficos</td><td>Barras y líneas en el rasterizador CPU</td><td><code>Chart</code>, <code>ChartKind</code>, <code>ChartPoint</code>, <code>CHART_HEIGHT</code>, <code>nice_max</code></td><td>Real</td></tr>
+<tr><td>Comandos</td><td>Paleta de comandos y flujo guiado</td><td><code>Command</code>, <code>CommandPaletteState</code>, <code>CommandPalette</code>, <code>handle_key</code>, <code>typing_allowed</code>, <code>WizardState</code>, <code>Wizard</code></td><td>Real</td></tr>
+<tr><td>Store</td><td>Migraciones, backup, lock y auditoría</td><td><code>Store</code></td><td>En integración</td></tr>
+<tr><td>POS</td><td>ESC/POS, cajón, scanner, cuenta dividida y cierre Z</td><td><code>EscPos</code>, <code>Receipt</code>, <code>CashDrawer</code>, <code>ScanBuffer</code>, <code>SplitBill</code>, <code>DailyClose</code></td><td>API confirmada; archivo pendiente</td></tr>
+<tr><td>i18n</td><td>Catálogo de textos por idioma</td><td><code>Lang</code>, <code>Catalog</code>, <code>Var</code>, <code>t</code>, <code>plural</code>, <code>detect</code></td><td>Real</td></tr>
+<tr><td>Licencia</td><td>Huella SHA-256 y validación de licencia</td><td><code>License</code>, <code>LicenseError</code>, <code>sha256_hex</code>, <code>sign</code>, <code>verify</code>, <code>machine_id</code>, <code>check</code></td><td>Real</td></tr>
+<tr><td>Instancia única</td><td>Una sola instancia por equipo</td><td><code>InstanceOutcome</code>, <code>SingleInstance</code></td><td>Real en wt-hc</td></tr>
+<tr><td>Contraste</td><td>Tema de alto contraste del kit</td><td><code>Kit::high_contrast</code></td><td>Real en wt-hc</td></tr>
+<tr><td>Autenticación</td><td>Usuarios, roles, PIN y bloqueo por intentos</td><td><code>Role</code>, <code>User</code>, <code>Auth</code>, <code>AuthError</code></td><td>Real</td></tr>
+<tr><td>CRUD declarativo</td><td>Tabla, formulario y acciones a partir de un esquema</td><td><code>FieldKind</code>, <code>CrudField</code>, <code>CrudSpec</code>, <code>CrudRow</code>, <code>CrudState</code>, <code>CrudEvent</code>, <code>Crud</code></td><td>Real</td></tr>
+<tr><td>CSV</td><td>Importación y exportación de filas</td><td><code>encode</code>, <code>decode</code>, <code>encode_with_bom</code>, <code>guess_sep</code>, <code>to_money</code>, <code>parse_money</code></td><td>Real</td></tr>
+</tbody></table></div>
+<h3>Date, Weekday y DateRange <span class="tag-new">real</span></h3>
+<p>Fechas civiles sin dependencias, con aritmética de días y meses, ISO y nombres en español. <code>Date::new</code> rechaza meses y días inexistentes; <code>from_ymd</code> es el alias con el orden año, mes, día, y <code>today</code> lee el reloj del sistema. <code>DateRange</code> es un intervalo cerrado: <code>len</code> cuenta ambos extremos y da 0 si está vacío.</p>
+<figure class="code"><figcaption>crates/rune-kit/src/date.rs · firmas reales</figcaption><pre><code>pub struct Date { pub year: i32, pub month: u8, pub day: u8 }
+pub enum Weekday { Mon, Tue, Wed, Thu, Fri, Sat, Sun }
+pub struct DateRange { pub start: Date, pub end: Date }
+pub fn Date::new(y: i32, m: u8, d: u8) -&gt; Option&lt;Date&gt;
+pub fn Date::from_ymd(y: i32, m: u8, d: u8) -&gt; Option&lt;Date&gt;
+pub fn Date::today() -&gt; Date
+pub fn Date::from_days_since_epoch(days: i64) -&gt; Date
+pub fn Date::days_since_epoch(self) -&gt; i64
+pub fn Date::add_days(self, n: i64) -&gt; Date
+pub fn Date::add_months(self, n: i32) -&gt; Date
+pub fn Date::weekday(self) -&gt; Weekday
+pub fn Date::days_in_month(y: i32, m: u8) -&gt; u8
+pub fn Date::is_leap(y: i32) -&gt; bool
+pub fn Date::iso(self) -&gt; String
+pub fn Date::parse_iso(s: &amp;str) -&gt; Option&lt;Date&gt;
+pub fn Date::format_es(self) -&gt; String
+pub fn DateRange::new(start: Date, end: Date) -&gt; DateRange
+pub fn DateRange::contains(self, date: Date) -&gt; bool
+pub fn DateRange::is_empty(self) -&gt; bool
+pub fn DateRange::len(self) -&gt; i64
+pub fn month_name_es(m: u8) -&gt; &amp;'static str
+pub fn weekday_name_es(w: Weekday) -&gt; &amp;'static str</code></pre></figure><pre><code>if let Some(d) = Date::new(2026, 11, 30) {
+    let fin = d.add_days(30);
+    let rango = DateRange::new(d, fin);
+}</code></pre>
+<h3>Calendar y DatePicker <span class="tag-new">real</span></h3>
+<p><code>CalendarState</code> vive en el estado de la app. <code>Calendar::new</code>, <code>with_state</code> y <code>DatePicker::state</code> copian los campos para dibujar: no comparten el estado ni lo mutan. La app actualiza su estado (fecha, mes visible u <code>open</code>) en los callbacks <code>on_pick</code>, <code>on_change</code>, <code>on_close</code> y <code>on_toggle</code>. Los límites <code>min</code>/<code>max</code> y <code>bounds</code> deshabilitan días fuera del rango; <code>framed</code> y <code>build_unframed</code> controlan la superficie propia, y <code>DatePicker</code> usa <code>build_unframed</code> para no duplicar el marco dentro del popover.</p>
+<figure class="code"><figcaption>crates/rune-kit/src/calendar.rs · firmas reales</figcaption><pre><code>pub struct CalendarState {
+    pub visible: Date, pub selected: Option&lt;Date&gt;, pub today: Date,
+    pub min: Option&lt;Date&gt;, pub max: Option&lt;Date&gt;,
+}
+pub fn CalendarState::new(today: Date) -&gt; CalendarState
+pub struct Calendar
+pub fn Calendar::new(state: &amp;CalendarState) -&gt; Calendar
+pub fn framed(mut self, on: bool) -&gt; Calendar
+pub fn with_state(mut self, state: &amp;CalendarState) -&gt; Calendar
+pub fn focus(mut self, date: Date) -&gt; Calendar
+pub fn min(mut self, date: Date) -&gt; Calendar
+pub fn max(mut self, date: Date) -&gt; Calendar
+pub fn bounds(mut self, range: DateRange) -&gt; Calendar
+pub fn week_numbers(mut self, on: bool) -&gt; Calendar
+pub fn label(mut self, label: impl Into&lt;String&gt;) -&gt; Calendar
+pub fn on_pick&lt;S: 'static&gt;(mut self, f: impl Fn(&amp;mut S, Date) + Clone + 'static) -&gt; Calendar
+pub fn on_change&lt;S: 'static&gt;(mut self, f: impl Fn(&amp;mut S, Date) + Clone + 'static) -&gt; Calendar
+pub fn on_close&lt;S: 'static&gt;(mut self, f: impl Fn(&amp;mut S) + Clone + 'static) -&gt; Calendar
+pub fn month_grid(year: i32, month: u8, first_weekday: Weekday) -&gt; Vec&lt;Option&lt;Date&gt;&gt;
+pub fn build(&amp;self, k: &amp;Kit) -&gt; El
+pub fn build_unframed(&amp;self, k: &amp;Kit) -&gt; El
+pub struct DatePicker
+pub fn DatePicker::new(field: &amp;rune::TextEdit) -&gt; DatePicker
+pub fn state(mut self, state: &amp;mut CalendarState) -&gt; DatePicker
+pub fn open(mut self, open: bool) -&gt; DatePicker
+pub fn width(mut self, width: f32) -&gt; DatePicker
+pub fn label(mut self, label: impl Into&lt;String&gt;) -&gt; DatePicker
+pub fn key(mut self, key: impl Into&lt;String&gt;) -&gt; DatePicker
+pub fn min(mut self, date: Date) -&gt; DatePicker
+pub fn max(mut self, date: Date) -&gt; DatePicker
+pub fn week_numbers(mut self, on: bool) -&gt; DatePicker
+pub fn on_pick&lt;S: 'static&gt;(mut self, f: impl Fn(&amp;mut S, Date) + Clone + 'static) -&gt; DatePicker
+pub fn on_change&lt;S: 'static&gt;(mut self, f: impl Fn(&amp;mut S, Date) + Clone + 'static) -&gt; DatePicker
+pub fn on_close&lt;S: 'static&gt;(mut self, f: impl Fn(&amp;mut S) + Clone + 'static) -&gt; DatePicker
+pub fn on_toggle&lt;S: 'static&gt;(mut self, f: impl Fn(&amp;mut S) + Clone + 'static) -&gt; DatePicker
+pub fn build(&amp;self, k: &amp;Kit) -&gt; El</code></pre></figure><figure class="code"><figcaption>Date, Calendar y DatePicker · ejemplo de tres líneas</figcaption><pre><code>let d = Date::from_ymd(2024, 2, 29).unwrap_or_else(Date::today);
+let cal = Calendar::new(&amp;s.cal).on_pick::&lt;App&gt;(|s, d| s.picked.push(d)).build(&amp;k);
+let picker = DatePicker::new(&amp;s.field).state(&amp;mut s.cal).open(true).build(&amp;k);</code></pre></figure>
+<h3>Catalog, Lang y plural <span class="tag-new">real</span></h3>
+<p><code>Lang</code> deriva <code>Copy</code>, <code>Debug</code>, <code>Default</code> (<code>Es</code>), <code>Eq</code> y <code>PartialEq</code>; <code>Catalog</code> tiene campos privados y deriva <code>Clone</code>, <code>Debug</code> y <code>Default</code>. <code>Catalog</code> guarda los overrides aparte de la tabla de fábrica. <code>get</code> devuelve el override, el texto de fábrica o la clave, en ese orden; <code>set</code> afecta a los dos idiomas y sobrevive a <code>set_lang</code>. <code>t</code> sustituye marcadores <code>{name}</code> y deja los desconocidos como están. <code>plural</code> usa solo dos formas: <code>n == 1</code> y el resto; interpola <code>{n}</code>.</p>
+<p><code>detect</code> consulta <code>GetUserDefaultUILanguage</code> y, si no alcanza, <code>LANG</code>, <code>LC_ALL</code>, <code>LC_MESSAGES</code> y <code>LANGUAGE</code>. Sin señales devuelve <code>Lang::En</code>.</p>
+<figure class="code"><figcaption>crates/rune-kit/src/i18n.rs · firmas reales</figcaption><pre><code>pub enum Lang { Es, En }
+pub struct Catalog
+pub fn Catalog::new(lang: Lang) -&gt; Catalog
+pub fn get&lt;'a&gt;(&amp;'a self, key: &amp;'a str) -&gt; &amp;'a str
+pub fn set(&amp;mut self, key: &amp;str, text: &amp;str)
+pub fn lang(&amp;self) -&gt; Lang
+pub fn set_lang(&amp;mut self, lang: Lang)
+pub struct Var&lt;'a&gt;(pub &amp;'a str, pub &amp;'a str);
+pub fn t(cat: &amp;Catalog, key: &amp;str, vars: &amp;[Var&lt;'_&gt;]) -&gt; String
+pub fn plural(cat: &amp;Catalog, one: &amp;str, other: &amp;str, n: i64) -&gt; String
+pub fn detect() -&gt; Lang</code></pre></figure>
+<h3>License, SHA-256 y HMAC <span class="tag-new">real</span></h3>
+<p>SHA-256 y HMAC-SHA256 propios, en hexadecimal minúscula; <code>verify</code> compara en tiempo constante. <code>License::payload</code> serializa usuario, máquina, vencimiento y edición; <code>check</code> valida firma, máquina y fecha en ese orden. <code>expires</code> y <code>now</code> son segundos Unix. <code>days_ago = (now - expires).div_euclid(86_400).max(1)</code>: días transcurridos desde el vencimiento, siempre 1 o más; <code>Display</code> usa singular con 1.</p>
+<figure class="code"><figcaption>crates/rune-kit/src/license.rs · firmas reales</figcaption><pre><code>pub struct License { pub user: String, pub machine: String, pub expires: i64, pub edition: String }
+pub enum LicenseError { BadSignature, Expired { days_ago: i64 }, WrongMachine }
+pub fn sha256_hex(bytes: &amp;[u8]) -&gt; String
+pub fn sign(payload: &amp;str, secret: &amp;str) -&gt; String
+pub fn verify(payload: &amp;str, signature: &amp;str, secret: &amp;str) -&gt; bool
+pub fn machine_id() -&gt; String
+pub fn License::payload(&amp;self) -&gt; String
+pub fn check(license: &amp;License, signature: &amp;str, secret: &amp;str, now: i64) -&gt; Result&lt;(), LicenseError&gt;</code></pre></figure><figure class="code"><figcaption>i18n y licencia · ejemplo de tres líneas</figcaption><pre><code>let texto = plural(&amp;Catalog::new(Lang::Es), "table.rows.one", "table.rows.other", 3);
+let lic = License { user: "Ana".into(), machine: machine_id(), expires: 2_000_000_000, edition: "pro".into() };
+let firma = sign(&amp;lic.payload(), "secreto");</code></pre></figure>
+<p><code>license</code> está en <code>master</code>: <code>Expired { days_ago }</code> cuenta los días transcurridos desde el vencimiento, con mínimo 1, y <code>Display</code> usa singular cuando es 1. Los días que faltan se calculan restando.</p>
+<h3>Auth, Role y PIN <span class="tag-new">real</span></h3>
+<p>Usuarios persistibles con sal y digest, cuatro roles y bloqueo tras cinco intentos. <code>to_lines</code>/<code>from_lines</code> guardan un usuario por línea sin dependencias. <code>seed_default</code> crea <code>admin</code> con PIN <code>0000</code>: cambialo en el primer arranque.</p>
+<figure class="code"><figcaption>crates/rune-kit/src/auth.rs · firmas reales</figcaption><pre><code>pub enum Role { Admin, Manager, Cashier, Viewer }
+pub fn can_edit(&amp;self) -&gt; bool
+pub fn can_delete(&amp;self) -&gt; bool
+pub fn can_see_prices(&amp;self) -&gt; bool
+pub fn can_close_cash(&amp;self) -&gt; bool
+pub fn label_es(&amp;self) -&gt; &amp;'static str
+pub struct User { pub name: String, pub pin_hash: String, pub role: Role, pub active: bool }
+pub enum AuthError { UnknownUser, WrongPin, Disabled, Locked { seconds_left: u32 }, WeakPin, DuplicateUser, InvalidName }
+pub struct Auth
+pub fn Auth::new() -&gt; Auth
+pub fn with_clock(clock: impl Fn() -&gt; u64 + 'static) -&gt; Auth
+pub fn seed_default(&amp;mut self)
+pub fn add(&amp;mut self, name: &amp;str, pin: &amp;str, role: Role) -&gt; Result&lt;(), AuthError&gt;
+pub fn login(&amp;mut self, name: &amp;str, pin: &amp;str) -&gt; Result&lt;Role, AuthError&gt;
+pub fn current(&amp;self) -&gt; Option&lt;&amp;User&gt;
+pub fn logout(&amp;mut self)
+pub fn set_pin(&amp;mut self, name: &amp;str, old: &amp;str, new: &amp;str) -&gt; Result&lt;(), AuthError&gt;
+pub fn lockout_remaining(&amp;self, name: &amp;str) -&gt; Option&lt;u32&gt;
+pub fn to_lines(&amp;self) -&gt; String
+pub fn from_lines(lines: &amp;str) -&gt; Auth</code></pre></figure><pre><code>let mut auth = Auth::new();
+auth.seed_default();
+if auth.login("admin", "0000").is_ok() { /* sesión abierta */ }</code></pre>
+<h3>Chart, ChartKind y ChartPoint <span class="tag-new">real</span></h3>
+<p>Barras verticales, barras horizontales o línea sobre el rasterizador CPU. El alto por defecto es <code>CHART_HEIGHT</code> (160). La grilla, los ejes y los valores están activos; <code>max</code> fija el techo y <code>nice_max</code> lo redondea a 1, 2, 5 o 10 por potencia de diez. Los valores negativos se recortan a cero.</p>
+<figure class="code"><figcaption>crates/rune-kit/src/chart.rs · firmas reales</figcaption><pre><code>pub const CHART_HEIGHT: f32 = 160.0
+pub enum ChartKind { Bars, BarsHorizontal, Line }
+pub struct ChartPoint { pub label: String, pub value: f32 }
+pub fn ChartPoint::new(label: impl Into&lt;String&gt;, value: f32) -&gt; Self
+pub fn Chart::new(kind: ChartKind, points: &amp;[ChartPoint]) -&gt; Chart
+pub fn Chart::height(mut self, h: f32) -&gt; Self
+pub fn Chart::show_grid(mut self, on: bool) -&gt; Self
+pub fn Chart::show_axis(mut self, on: bool) -&gt; Self
+pub fn Chart::show_values(mut self, on: bool) -&gt; Self
+pub fn Chart::max(mut self, v: f32) -&gt; Self
+pub fn Chart::format(mut self, f: fn(f32) -&gt; String) -&gt; Self
+pub fn Chart::bar_rects(&amp;self, width: f32, height: f32) -&gt; Vec&lt;[f32; 4]&gt;
+pub fn Chart::line_points(&amp;self, width: f32, height: f32) -&gt; Vec&lt;(f32, f32)&gt;
+pub fn Chart::build(self, k: &amp;Kit) -&gt; El
+pub fn nice_max(v: f32) -&gt; f32</code></pre></figure>
+<figure class="code"><figcaption>Chart · ejemplo de cuatro líneas</figcaption><pre><code>let k = Kit::modern(false);
+let pts = [ChartPoint::new("Ene", 42.0), ChartPoint::new("Feb", 58.0)];
+let el = Chart::new(ChartKind::Bars, &amp;pts)
+    .height(180.0)
+    .build(&amp;k);</code></pre></figure>
+<h3>CommandPalette, Command y Wizard <span class="tag-new">real</span></h3>
+<p>La paleta filtra por <code>label</code> y <code>keywords</code>, ignora acentos y ordena primero las coincidencias contiguas. <code>select</code> deja el id en <code>pending</code> y <code>take</code> lo entrega una sola vez. <code>host</code> conecta teclado y clics con el estado de la app. <code>Wizard</code> usa el mismo patrón: <code>WizardState</code> guarda paso, permisos de avance y la etiqueta del botón principal.</p>
+<figure class="code"><figcaption>crates/rune-kit/src/command_palette.rs · firmas reales</figcaption><pre><code>pub struct Command { pub id: &amp;'static str, pub label: String, pub hint: Option&lt;String&gt;, pub shortcut: Option&lt;String&gt;, pub keywords: String }
+pub fn Command::new(id: &amp;'static str, label: impl Into&lt;String&gt;) -&gt; Self
+pub fn hint(mut self, hint: impl Into&lt;String&gt;) -&gt; Self
+pub fn shortcut(mut self, shortcut: impl Into&lt;String&gt;) -&gt; Self
+pub fn keywords(mut self, keywords: impl Into&lt;String&gt;) -&gt; Self
+pub struct CommandPaletteState { pub query: String, pub selected: usize, pub open: bool, pub pending: Option&lt;&amp;'static str&gt; }
+pub fn CommandPaletteState::new() -&gt; Self
+pub fn with_query(query: impl Into&lt;String&gt;) -&gt; Self
+pub fn filtered&lt;'a&gt;(&amp;self, cmds: &amp;'a [Command]) -&gt; Vec&lt;&amp;'a Command&gt;
+pub fn move_selection(&amp;mut self, delta: isize, len: usize)
+pub fn select(&amp;mut self, cmds: &amp;[Command]) -&gt; Option&lt;&amp;'static str&gt;
+pub fn take(&amp;mut self) -&gt; Option&lt;&amp;'static str&gt;
+pub struct CommandPalette&lt;'a&gt;
+pub fn CommandPalette::new(state: &amp;'a CommandPaletteState, cmds: &amp;'a [Command]) -&gt; Self
+pub fn width(mut self, width: f32) -&gt; Self
+pub fn host&lt;S: 'static&gt;(mut self, access: impl for&lt;'b&gt; Fn(&amp;'b mut S) -&gt; &amp;'b mut CommandPaletteState + 'static, on_take: impl Fn(&amp;mut S, &amp;'static str, &amp;mut Tx) + 'static) -&gt; Self
+pub fn build(self, k: &amp;Kit) -&gt; El
+pub fn handle_key(state: &amp;mut CommandPaletteState, cmds: &amp;[Command], ev: &amp;KeyEvent) -&gt; bool
+pub fn typing_allowed(mods: Mods) -&gt; bool</code></pre></figure>
+<figure class="code"><figcaption>crates/rune-kit/src/wizard.rs · firmas reales</figcaption><pre><code>pub struct WizardState { pub step: usize, pub steps: usize, pub can_back: bool, pub can_next: bool, pub next_label: String }
+pub fn WizardState::new(steps: usize) -&gt; Self
+pub fn is_last(&amp;self) -&gt; bool
+pub fn action_label(&amp;self) -&gt; &amp;str
+pub fn back(&amp;mut self) -&gt; bool
+pub fn next(&amp;mut self) -&gt; bool
+pub struct Wizard&lt;'a&gt;
+pub fn Wizard::new(state: &amp;'a WizardState) -&gt; Self
+pub fn title(mut self, title: impl Into&lt;String&gt;) -&gt; Self
+pub fn subtitle(mut self, subtitle: impl Into&lt;String&gt;) -&gt; Self
+pub fn content(mut self, content: El) -&gt; Self
+pub fn width(mut self, width: f32) -&gt; Self
+pub fn host&lt;S: 'static&gt;(mut self, access: impl for&lt;'b&gt; Fn(&amp;'b mut S) -&gt; &amp;'b mut WizardState + 'static, on_back: impl Fn(&amp;mut S) + 'static, on_next: impl Fn(&amp;mut S, bool) + 'static, on_cancel: impl Fn(&amp;mut S) + 'static) -&gt; Self
+pub fn build(self, k: &amp;Kit) -&gt; El</code></pre></figure>
+<figure class="code"><figcaption>Paleta y asistente · ejemplo</figcaption><pre><code>let cmds = [
+    Command::new("guardar", "Guardar").shortcut("Ctrl+S"),
+    Command::new("exportar", "Exportar CSV").keywords("datos csv"),
+];
+let state = CommandPaletteState::with_query("exp");
+let el = CommandPalette::new(&amp;state, &amp;cmds).build(&amp;k);
+
+let paso = el();
+let wiz = WizardState::new(3);
+let panel = Wizard::new(&amp;wiz).content(paso).build(&amp;k);</code></pre></figure>
+<h3>Crud, CrudSpec y CrudEvent <span class="tag-new">real</span></h3>
+<p>Tabla, buscador, paginación, formulario y validación a partir de un esquema. <code>CrudState</code> guarda filas, selección, borrador y errores; <code>CrudEvent</code> avisa a la app después de cada cambio. <code>to_csv</code> e <code>import_csv</code> comparten el formato de <code>csv.rs</code>.</p>
+<figure class="code"><figcaption>crates/rune-kit/src/crud.rs · firmas reales</figcaption><pre><code>pub enum FieldKind { Text, Number, Money, Date, Bool, Choice(Vec&lt;String&gt;) }
+pub struct CrudField { pub key: &amp;'static str, pub label: &amp;'static str, pub kind: FieldKind, pub required: bool, pub width: f32, pub hint: Option&lt;String&gt; }
+pub struct CrudSpec { pub title: &amp;'static str, pub singular: &amp;'static str, pub fields: Vec&lt;CrudField&gt;, pub search: bool, pub page_size: usize }
+pub struct CrudRow { pub cells: Vec&lt;String&gt; }
+pub struct CrudState { pub rows: Vec&lt;CrudRow&gt;, pub selected: Option&lt;usize&gt;, pub editing: Option&lt;usize&gt;, pub draft: Vec&lt;String&gt;, pub errors: Vec&lt;Option&lt;String&gt;&gt;, pub view: TableViewState, pub search: TextEdit, pub edits: Vec&lt;TextEdit&gt;, pub open_choice: Option&lt;usize&gt; }
+pub enum CrudEvent&lt;'a&gt; { New, Edit(usize), Delete, Save, Cancel, Search(&amp;'a str), Field(usize, &amp;'a str), Sort(usize, SortDir), Select(usize), Export, Import }
+pub fn CrudState::new() -&gt; Self
+pub fn form_open(&amp;self) -&gt; bool
+pub fn begin_new(&amp;mut self, spec: &amp;CrudSpec)
+pub fn begin_edit(&amp;mut self, spec: &amp;CrudSpec, index: usize)
+pub fn set_field(&amp;mut self, index: usize, value: String)
+pub fn validate(&amp;mut self, spec: &amp;CrudSpec) -&gt; bool
+pub fn commit(&amp;mut self, spec: &amp;CrudSpec) -&gt; bool
+pub fn cancel(&amp;mut self)
+pub fn delete_selected(&amp;mut self) -&gt; bool
+pub fn visible_rows(&amp;self, spec: &amp;CrudSpec) -&gt; Vec&lt;usize&gt;
+pub fn to_csv(&amp;self, spec: &amp;CrudSpec) -&gt; String
+pub fn import_csv(&amp;mut self, spec: &amp;CrudSpec, text: &amp;str) -&gt; usize
+pub struct Crud&lt;'a, S: 'static = CrudState&gt;
+pub fn Crud::new(state: &amp;'a CrudState, spec: &amp;CrudSpec) -&gt; Self
+pub fn state&lt;S: 'static&gt;(self, get: fn(&amp;mut S) -&gt; &amp;mut CrudState) -&gt; Crud&lt;'a, S&gt;
+pub fn on&lt;F&gt;(mut self, f: F) -&gt; Self where F: for&lt;'b&gt; Fn(&amp;mut S, CrudEvent&lt;'b&gt;, &amp;mut Tx) + 'static
+pub fn build(self, k: &amp;Kit) -&gt; El</code></pre></figure>
+<figure class="code"><figcaption>Crud · ejemplo de esquema</figcaption><pre><code>let spec = CrudSpec {
+    title: "Clientes", singular: "cliente",
+    fields: vec![CrudField { key: "nombre", label: "Nombre", kind: FieldKind::Text, required: true, width: 220.0, hint: None }],
+    search: true, page_size: 50,
+};
+let el = Crud::new(&amp;state, &amp;spec).build(&amp;k);</code></pre></figure>
+<h3>CSV y dinero <span class="tag-new">real</span></h3>
+<p>Codifica y decodifica CSV con comillas dobladas, saltos dentro de comillas, BOM y separador configurable. <code>guess_sep</code> elige entre coma, punto y coma y tabulador. <code>to_money</code> y <code>parse_money</code> trabajan en centavos (<code>i64</code>).</p>
+<figure class="code"><figcaption>crates/rune-kit/src/csv.rs · firmas reales</figcaption><pre><code>pub fn encode(rows: &amp;[Vec&lt;String&gt;], sep: char) -&gt; String
+pub fn decode(text: &amp;str, sep: char) -&gt; Vec&lt;Vec&lt;String&gt;&gt;
+pub fn encode_with_bom(rows: &amp;[Vec&lt;String&gt;]) -&gt; Vec&lt;u8&gt;
+pub fn guess_sep(text: &amp;str) -&gt; char
+pub fn to_money(cents: i64) -&gt; String
+pub fn parse_money(s: &amp;str) -&gt; Option&lt;i64&gt;</code></pre></figure>
+<figure class="code"><figcaption>CSV · ejemplo de cuatro líneas</figcaption><pre><code>let filas = vec![vec!["Ana".into(), "1200".into()]];
+let texto = encode(&amp;filas, ';');
+let volvio = decode(&amp;texto, ';');
+let monto = parse_money("$1.234,50");</code></pre></figure>
+<h3>SingleInstance e InstanceOutcome <span class="tag-new">real · wt-hc</span></h3>
+<p>Cerrojo con nombre por sesión. En Windows es un mutex <code>Local\rune-{name}</code>: el primer proceso recibe <code>Primary</code>; los demás, <code>AlreadyRunning</code>. <code>SingleInstance</code> es opaco, posee el cerrojo y lo libera en <code>Drop</code>. <code>focus_existing</code> busca una ventana por título exacto, la restaura y la trae al frente; devuelve <code>false</code> si no existe o Windows no concede el foco. Fuera de Windows el cerrojo vive en un registro del proceso y <code>focus_existing</code> siempre devuelve <code>false</code>. <code>InstanceOutcome</code> y <code>SingleInstance</code> salen por el glob de <code>lib.rs</code>.</p>
+<figure class="code"><figcaption>wt-hc/crates/rune-kit/src/single_instance.rs · firmas reales</figcaption><pre><code>pub enum InstanceOutcome { Primary(SingleInstance), AlreadyRunning }
+pub struct SingleInstance
+pub fn SingleInstance::acquire(name: &amp;str) -&gt; InstanceOutcome
+pub fn SingleInstance::focus_existing(title: &amp;str) -&gt; bool</code></pre></figure>
+<h3>Kit::high_contrast <span class="tag-new">real · wt-hc</span></h3>
+<p><code>Kit::high_contrast(dark)</code> parte de <code>Kit::neutral(dark)</code> y cambia solo los tokens: superficies negras, tinta blanca y foco amarillo. <code>dark = false</code> usa acento cian; <code>dark = true</code>, amarillo. Todos los tokens son opacos, el brillo está apagado y los radios van de 2 a 4 puntos. Los tests exigen ≥ 7:1 para texto, foco y acento, y ≥ 4.5:1 para estados y texto tenue.</p>
+<figure class="code"><figcaption>wt-hc/crates/rune-kit/src/high_contrast.rs · firmas reales</figcaption><pre><code>pub fn Kit::high_contrast(dark: bool) -&gt; Kit</code></pre></figure>
+<figure class="code"><figcaption>Instancia única y alto contraste · ejemplo de tres líneas</figcaption><pre><code>use rune_kit::{InstanceOutcome, Kit, SingleInstance};
+let kit = Kit::high_contrast(false);
+if let InstanceOutcome::AlreadyRunning = SingleInstance::acquire("mi-app") { SingleInstance::focus_existing("Mi App"); }</code></pre></figure>
+<h3>pos <span class="tag-new">nuevo</span></h3>
+<p>API confirmada por el agente responsable. Al generar este manual <code>pos.rs</code> todavía estaba vacío en el árbol: las firmas vienen de su contrato, no de una lectura del archivo. Los importes son enteros en centavos (<code>i64</code>).</p>
+<pre><code>pub enum Align { Left, Center, Right }
+pub enum PaymentKind { Cash, Card, Transfer }
+pub struct EscPos { /* buf privado */ }
+impl EscPos {
+    pub fn new() -&gt; EscPos
+    pub fn init(self) -&gt; Self
+    pub fn align(self, a: Align) -&gt; Self
+    pub fn bold(self, on: bool) -&gt; Self
+    pub fn size(self, w: u8, h: u8) -&gt; Self
+    pub fn text(self, s: &amp;str) -&gt; Self
+    pub fn line(self, s: &amp;str) -&gt; Self
+    pub fn feed(self, n: u8) -&gt; Self
+    pub fn cut(self) -&gt; Self
+    pub fn qr(self, data: &amp;str) -&gt; Self
+    pub fn barcode(self, code: &amp;str) -&gt; Self
+    pub fn bytes(&amp;self) -&gt; &amp;[u8]
+}
+pub struct ReceiptLine { pub name: String, pub qty: u32, pub unit: i64, pub total: i64 }
+pub struct Receipt {
+    pub header: Vec&lt;String&gt;, pub lines: Vec&lt;ReceiptLine&gt;, pub tip: i64,
+    pub paid: i64, pub footer: Vec&lt;String&gt;
+}
+impl Receipt {
+    pub fn subtotal(&amp;self) -&gt; i64
+    pub fn total(&amp;self) -&gt; i64
+    pub fn change(&amp;self) -&gt; i64
+    pub fn render(&amp;self, width: u8, money: fn(i64) -&gt; String) -&gt; EscPos
+}
+pub struct CashDrawer;
+impl CashDrawer { pub fn open() -&gt; &amp;'static [u8] }
+pub struct ScanBuffer { /* buf, last_ms, just_closed */ }
+impl ScanBuffer {
+    pub fn push(&amp;mut self, ch: char, at_ms: u64) -&gt; Option&lt;String&gt;
+    pub fn reset(&amp;mut self)
+}
+pub struct SplitBill;
+impl SplitBill {
+    pub fn equal(total: i64, parts: u32) -&gt; Vec&lt;i64&gt;
+    pub fn by_items(total: i64, shares: &amp;[i64]) -&gt; Vec&lt;i64&gt;
+}
+pub struct DailyClose { pub entries: Vec&lt;(PaymentKind, i64)&gt; }
+impl DailyClose {
+    pub fn total(&amp;self) -&gt; i64
+    pub fn by_kind(&amp;self) -&gt; Vec&lt;(PaymentKind, i64)&gt;
+    pub fn counted(&amp;self, cash: i64) -&gt; i64
+}</code></pre>
+<p><code>ScanBuffer</code> se crea con <code>ScanBuffer::default()</code>: no define <code>new</code>. <code>EscPos::text</code> convierte los acentos en <code>?</code>, así que el texto del ticket va sin diacríticos.</p>
+<pre><code>let r = Receipt { header: vec!["TIENDA".into()], lines: vec![ReceiptLine { name: "Cafe".into(), qty: 2, unit: 800, total: 1600 }], tip: 200, paid: 2000, footer: vec![] };
+let bytes = r.render(32, |c| format!("{}.{:02}", c.abs() / 100, c.abs() % 100));
+let _drawer = CashDrawer::open();</code></pre>
+<p class="small"> <code>pos</code> y <code>store</code> siguen en integración. <code>single_instance</code> y <code>high_contrast</code> ya tienen código en <code>wt-hc</code>; el árbol principal los recibe al mergear. Cuando se cierren, la fuente de verdad para firmas y ejemplos será el propio <code>crates/rune-kit/src/</code>. Esta sección se actualiza al regenerar el manual; los comandos están en el README de esta carpeta.</p>
+<h3>Empaquetado</h3>
+<p><code>ship-win7.ps1</code> compila con <code>--release</code> (o <code>--profile win7-size</code> con <code>-Size</code>) y exige <code>win7-audit --require-manifest</code> con exit code 0. Deja exe, <code>audit-report.json</code> y <code>size-report.txt</code> en <code>dist&lt;app&gt;-win7&lt;arch&gt;</code>; con <code>-Zip</code> agrega el zip.</p>
+<figure class="code"><figcaption>README.md · build.rs y auditoría manual</figcaption><pre><code>Win7Build::new().app_name(...).product_name(...).version_str(...).icon_accent(...).apply()
+.\target\release\win7-audit.exe .\target\release\mi-app-win7.exe --require-manifest</code></pre></figure>
+</section>
+<section id="presets">
+<h2>Presets</h2>
+<p><code>-Preset</code> elige el <code>main.rs</code> inicial. Los seis salen con el kit moderno, compilan y pasan <code>cargo test</code> tal como se generan. Con <code>-Style win7</code> cualquiera arranca con el look clásico.</p>
+<div class="tscroll"><table><thead><tr><th>Preset</th><th>Qué trae</th><th>Tests</th></tr></thead><tbody>
+<tr><td><code>starter</code> (default)</td><td>Barra Win7, dos <code>StatCard</code>, contador, filtro, lista con <code>Checkbox</code>, tema y <code>StatusBar</code>, con atajos.</td><td>4</td></tr>
+<tr><td><code>dashboard</code></td><td><code>WindowTitlebar</code>, 3 <code>StatCard</code>, <code>Table</code> ordenable, filtro <code>SegmentedControl</code> y <code>StatusBar</code>.</td><td>2</td></tr>
+<tr><td><code>crud</code></td><td><code>TextInput</code> de búsqueda, alta, baja y completado sobre una lista, con <code>StatusBar</code>.</td><td>2</td></tr>
+<tr><td><code>settings</code></td><td>Sidebar de categorías, <code>Switch</code>, <code>RadioGroup</code>, tema claro/oscuro y <code>StatusBar</code>.</td><td>4</td></tr>
+<tr><td><code>crm</code></td><td>Contactos con embudo de 5 etapas, 3 KPIs, búsqueda sin acentos, <code>Table</code> ordenable, detalle con notas, persistencia y atajos. Entra en 800×600.</td><td>9</td></tr>
+<tr><td><code>restaurant</code></td><td>12 mesas en grilla 4×3, pedido por mesa, cocina y caja, persistencia y atajos <code>1</code>..<code>9</code>/<code>Enter</code>/<code>Supr</code>/<code>F2</code>. Entra en 800×600.</td><td>9</td></tr>
+</tbody></table></div>
+<figure class="code"><figcaption>README.md · Presets</figcaption><pre><code>.\scripts\new-win7-app.ps1 -Name panel -Preset dashboard
+.\scripts\new-win7-app.ps1 -Name ajustes -Preset settings -Accent teal
+.\scripts\new-win7-app.ps1 -Name gestion -Preset crud -Lean -Dest $env:TEMP\gestion-win7
+.\scripts\new-win7-app.ps1 -Name clientes -Preset crm -Accent emerald
+.\scripts\new-win7-app.ps1 -Name salon -Preset restaurant -Accent amber
+.\scripts\new-win7-app.ps1 -Name clasica -Preset dashboard -Style win7</code></pre></figure>
+</section>
+<section id="recetas">
+<h2>Recetas</h2>
+<h3>Un CRUD en 30 líneas</h3>
+<ol class="steps">
+<li>Crea la app con <code>-Preset crud</code>: ya trae búsqueda, alta, baja, completado y <code>StatusBar</code>.</li>
+<li>El estado es una lista de <code>Item { name, done }</code> más <code>query</code> y <code>next_id</code>.</li>
+<li>El botón <code>Agregar</code> usa <code>ButtonVariant::Accent</code>; el borrado usa <code>ControlSize::Mini</code>.</li>
+</ol>
+<figure class="code"><figcaption>templates/win7-app/presets/crud.rs:60-110 (adaptado)</figcaption><pre><code>let search = TextInput::new(&amp;s.query).placeholder(&quot;Buscar tareas...&quot;).label(&quot;Buscar tareas&quot;)
+    .on_edit(|st: &amp;mut State| &amp;mut st.query).build(&amp;k).key(&quot;search&quot;);
+let add = Button::new(&quot;Agregar&quot;).variant(ButtonVariant::Accent)
+    .on_press(|st: &amp;mut State| {
+        st.next_id += 1;
+        st.items.push(Item { name: format!(&quot;Tarea nueva {}&quot;, st.next_id), done: false });
+    }).build(&amp;k).key(&quot;add&quot;);
+let mut list = col().key(&quot;list&quot;).gap(4.0);
+for (index, item) in s.items.iter().enumerate() {
+    if !item.name.to_lowercase().contains(&amp;s.query.text.to_lowercase()) { continue }
+    let check = Checkbox::new(item.done).label(item.name.clone())
+        .on_toggle(move |st: &amp;mut State| { if let Some(it) = st.items.get_mut(index) { it.done = !it.done } })
+        .build(&amp;k).key(format!(&quot;toggle-{index}&quot;));
+    list = list.child(row().h(34.0).gap(10.0).child(check));
+}</code></pre></figure>
+<h3>Un dashboard con KPIs y tabla</h3>
+<ol class="steps">
+<li>Crea con <code>-Preset dashboard</code>.</li>
+<li>Las KPIs son <code>StatCard</code> con <code>subtitle</code>, <code>delta</code> y <code>delta_color</code>.</li>
+<li>La tabla usa <code>TableColumn::flex</code>, <code>sortable</code> y un <code>cell</code> por columna; el botón de orden llama a <code>dir.apply(ord)</code>.</li>
+</ol>
+<figure class="code"><figcaption>templates/win7-app/presets/dashboard.rs:142-171 (adaptado)</figcaption><pre><code>let card = StatCard::new(label, value).subtitle(subtitle).delta(delta)
+    .delta_color(k.c.success.icon).build(&amp;k).key(format!(&quot;stat-{i}&quot;));
+let table = Table::new(table_state, table_state_mut, row_count, row_id)
+    .column(TableColumn::new(&quot;job&quot;, &quot;Trabajo&quot;).flex(2.0).min(120.0).sortable())
+    .cell(|s: &amp;State, i, col| match col { &quot;job&quot; =&gt; Cell::text(s.jobs[i].name), _ =&gt; Cell::text(&quot;&quot;) })
+    .on_sort(|s: &amp;mut State, col, dir, _| { s.jobs.sort_by(|a, b| dir.apply(a.name.cmp(&amp;b.name))) })
+    .build(s, &amp;k).grow(1.0);</code></pre></figure>
+<figure><img src="assets/controls.jpg" alt="Distintos controles del kit, captura real de --scene modern-controls."><figcaption>Distintos controles del kit, captura real de --scene modern-controls.</figcaption></figure>
+<h3>Un POS: mesa, pedido, ticket</h3>
+<ol class="steps">
+<li>Crea con <code>-Preset restaurant -Accent amber</code>: 12 mesas, carta de 8 platos, cocina y caja.</li>
+<li>El flujo de una mesa es <code>Libre → Ocupada → PorCobrar → Libre</code>.</li>
+<li><code>cerrar()</code> pasa a <code>PorCobrar</code>; <code>cobrar()</code> toma el pedido, suma la venta al historial del día y libera la mesa.</li>
+</ol>
+<figure class="code"><figcaption>templates/win7-app/presets/restaurant.rs:698-733 (fragmento)</figcaption><pre><code>fn cerrar(&amp;mut self, indice: usize) {
+    let Some(mesa) = self.mesas.get_mut(indice) else { return };
+    let total = mesa.pedido.as_ref().map_or(0, Pedido::total);
+    mesa.estado = Estado::PorCobrar;
+    self.aviso = format!(&quot;Mesa {} cerrada: {} por cobrar&quot;, mesa.numero, fmt_precio(total));
+    self.guardar();
+}
+fn cobrar(&amp;mut self, indice: usize) {
+    let Some(mesa) = self.mesas.get_mut(indice) else { return };
+    let Some(pedido) = mesa.pedido.take() else { return };
+    let total = pedido.total();
+    self.historial.push(Venta { hora: ahora_min(), total, unidades: pedido.unidades() });
+    mesa.estado = Estado::Libre;
+    self.guardar();
+}</code></pre></figure>
+<h3>Persistencia que no se corrompe</h3>
+<ol class="steps">
+<li>Crea un <code>AppStorage</code> por app con <code>for_app</code> o <code>at_path</code>.</li>
+<li>Escribe con <code>set</code>; nada toca el disco hasta <code>save</code>.</li>
+<li><code>save</code> escribe a <code>.tmp</code>, hace <code>sync_all()</code> y renombra. Si el rename falla por un handle abierto, copia sobre el archivo.</li>
+</ol>
+<figure class="code"><figcaption>crates/rune-kit/src/persistence.rs · API real</figcaption><pre><code>let storage = AppStorage::for_app(&quot;mi-app&quot;);
+let mut prefs = WindowPrefs::load(&amp;storage);
+prefs.set_theme(Theme::Dark, false);
+prefs.set_accent_scheme(Win7Accent::Cobalt);
+prefs.save(&amp;storage)?;</code></pre></figure>
+<h3>Una app que no se abre dos veces</h3>
+<p>Para el ticket, el módulo <code>pos</code> aporta <code>EscPos</code> y <code>Receipt</code>; sus firmas están en <a href="#datos">Datos y distribución</a>.</p>
+<p><span class="tag-new">nuevo</span> El módulo <code>single_instance.rs</code> está en integración. La API acordada es <code>SingleInstance</code>; cuando aterrice, la receta será: crear el guardián al arrancar, comprobar el resultado y enfocar la ventana existente si ya hay una instancia. No se transcribe código hasta que la firma exista en el repo.</p>
+</section>
+<section id="agentes">
+<h2>Para agentes</h2>
+<h3>Reglas del repo</h3>
+<ul>
+<li>No tocar <code>crates/rune</code>. Es el workspace de Rune base; runew7 es independiente.</li>
+<li>Cada agente trabaja en su territorio de archivos. No editar archivos asignados a otro agente.</li>
+<li>Correr los gates por paquete: <code>cargo test -p &lt;paquete&gt;</code> y <code>cargo clippy -p &lt;paquete&gt; --lib --no-deps -- -D warnings</code>.</li>
+<li>No medir un gate mientras otro agente escribe en el mismo árbol: produce falsos positivos en tests, goldens y compilación. Esperar a que el árbol esté quieto.</li>
+<li>La deuda de <code>-D warnings</code> vive en <code>--all-targets</code> y en <code>rune</code>, no en <code>rune-kit --lib</code>.</li>
+<li>Cada cambio visible lleva su verificación visual: <code>dev-win7.ps1 -Snap</code> en el equipo local y, si aplica, captura en la VM con <code>-Vm</code>.</li>
+<li>El linker es <code>link.exe</code> de MSVC. No cambiarlo a <code>rust-lld</code>.</li>
+</ul>
+<h3>Comandos de verificación</h3>
+<figure class="code"><figcaption>Verificado en README.md y memoria del repo</figcaption><pre><code>cargo test -p rune-kit
+cargo test -p rune-soft -p rune-win7-build -p win7-audit -p win7-pos
+cargo build --release -p win7-verify
+.\scripts\dev-win7.ps1 -Package mi-app-win7 -Tree -Audit
+.\target\release\win7-audit.exe .\target\release\mi-app-win7.exe --require-manifest
+.\scripts\win7-bench.ps1 -Package mi-app-win7</code></pre></figure>
+<h3>Mapa de directorios</h3>
+<div class="tscroll"><table><thead><tr><th>Ruta</th><th>Qué contiene</th></tr></thead><tbody>
+<tr><td><code>crates/rune</code></td><td>Engine base con <code>win7-lean</code>, <code>software-backend</code>, <code>PerfProfile</code>, <code>--snap</code> y guardas Win7.</td></tr>
+<tr><td><code>crates/rune-soft</code></td><td>Rasterizador CPU BGRA32 y presentador GDI <code>CreateDIBSection</code>/<code>BitBlt</code>.</td></tr>
+<tr><td><code>crates/rune-kit</code></td><td><code>Kit::modern</code>, <code>Kit::win7</code>, <code>WindowTitlebar</code>, componentes y módulos nuevos.</td></tr>
+<tr><td><code>crates/rune-win7-build</code></td><td>YY-Thunks, manifiesto ComCtl32 v6, icono y <code>VS_VERSION_INFO</code> desde <code>build.rs</code>.</td></tr>
+<tr><td><code>crates/win7-audit</code></td><td>CLI que audita PE32/PE32+: imports, subsistema, manifiesto, icono y versión.</td></tr>
+<tr><td><code>scripts/</code></td><td><code>new-win7-app</code>, <code>dev-win7</code>, <code>ship-win7</code>, <code>warm-cache</code>, <code>win7-bench</code>, <code>win7_mcp.py</code>.</td></tr>
+<tr><td><code>templates/win7-app</code></td><td>Plantilla lista para copiar (preset <code>starter</code>) y código de los seis presets.</td></tr>
+<tr><td><code>examples/win7-verify</code></td><td>Galería con escenas, snapshots y tests visuales.</td></tr>
+<tr><td><code>examples/win7-pos</code></td><td>Demo de dominio: POS completo.</td></tr>
+<tr><td><code>docs/WIN7-GUIDE.md</code></td><td>Guía larga de Windows 7: features, DPI, scripts, auditoría y solución de problemas.</td></tr>
+<tr><td><code>PLAN.md</code></td><td>Diagnóstico técnico, arquitectura y fases.</td></tr>
+</tbody></table></div>
+</section>
+<section id="changelog">
+<h2>Changelog</h2>
+<p>Últimos 20 commits de <code>git log --oneline</code> al generar este manual.</p>
+<ul><li><code>271deb7</code> rune-kit: declara los modulos vacios de crud declarativo, csv y autenticacion local</li>
+<li><code>e0badc3</code> rune-kit: declara los modulos de plataforma vacios (fechas, calendario, graficos, paleta, wizard, store, pos, i18n, licencia, instancia unica, alto contraste) para que cada uno crezca aislado</li>
+<li><code>4308464</code> presets: los seis salen con el kit modern; -Style win7 conserva el look clasico; el restaurant separa mesas y filas por fondo cuando el kit es plano y la tabla moderna respira</li>
+<li><code>0d07606</code> win7-verify: escenas modern, modern-dark, modern-controls, modern-typography y modern-settings sobre la misma vista; la tarjeta de la galeria no pinta hairline cuando el kit es plano</li>
+<li><code>9c0566c</code> rune-kit: kit modern (superficies sin borde, una elevacion, botones planos, chips tintados, tabla de 34 y barra de titulo a la izquierda); el flag sheen elige entre superficie esculpida y plana, y los componentes que dependian del borde o la sombra para tener forma lo resuelven por ese flag</li>
+<li><code>6f51edf</code> README: tabla medida de tamano y consumo (release 12,55 MB, -Lean 11,47 MB, win7-size 8,07 MB) verificada en la VM; botones primary/contrast/danger; presets en la tabla de arquitectura</li>
+<li><code>f926c06</code> presets: la accion principal usa Accent (Cobrar del restaurant, Agregar del crud) en vez de la variante Submit negra</li>
+<li><code>92e399b</code> rune-kit: el boton de peligro exige tinta con matiz de peligro, no solo tinta legible; en el tema oscuro pintaba neutro con texto blanco (identico a un boton normal). Nuevo test que falla sin el arreglo y dialog actualizado</li>
+<li><code>8255a62</code> rune-kit: variante Accent en Button (relleno bg_accent, tinta text_contrast); Button::accent, primary pasa a acento y el negro queda como Button::contrast; la galeria usa el componente en vez de fabricar el boton a mano</li>
+<li><code>7230ef4</code> presets: restaurant (12 mesas, pedido por mesa, cocina y caja, 9 tests y 800x600 verificado); el scaffold lo lista y el README lo documenta</li>
+<li><code>4a2a14f</code> win7-bench: el nombre del exe en la VM sale del archivo, no de -Package; borra el destino antes de copiar para que una copia fallida no mida la app vieja</li>
+<li><code>f07cf45</code> presets: crm (contactos, embudo, KPIs, notas y persistencia, 9 tests y 800x600 verificado); el scaffold lo lista y el README lo documenta</li>
+<li><code>b3a68e8</code> scripts: medicion real de arranque/RAM/CPU en la VM (win7-bench), precarga de cache por perfil y README con los tiempos medidos de compilacion</li>
+<li><code>11da543</code> rune: acepta el texto que llega como WM_CHAR sin tecla detras (SendInput KEYEVENTF_UNICODE, teclado en pantalla, voz); subclass en la ventana con filtro de scan code para no duplicar el tecleo real</li>
+<li><code>8ed8080</code> win7-verify: capturas de la primera corrida en CajaRapida-Win7 (claro, oscuro y persistencia tras reiniciar)</li>
+<li><code>f4a69f4</code> rune-kit: el cuerpo del Accordion lleva el mismo inset que Disclosure (7/8/12) para que una linea de texto no toque las reglas; test que lo mide en dos escalas</li>
+<li><code>caf361c</code> win7-verify: galeria completa en 6 pestanas (verificacion, galeria, tipografia, controles, ajustes con SettingsPanel persistente y movimiento con los 7 presets); 25 tests</li>
+<li><code>5dcc734</code> rune: El::focus_ring_within pinta un anillo por la caja mientras su hijo tiene el foco (focus-within, teclado y puntero, uno solo y sin deformarse fuera del rect); TextInput lo usa</li>
+<li><code>a2a497a</code> rune-kit: foco, teclado y estados en text_input, select, combobox, dialog, menu, toast y table; 26 tests nuevos y estados medidos a &gt;=3 niveles</li>
+<li><code>c071188</code> rune-kit: grilla tipografica en checkbox, switch, radio, notes y list; fuera 15.6, 13.2, 13.5, 12.2 y los pesos 430/480/500/560</li></ul>
+</section>
+</div></main>
+<script>
+(function(){
+  var root=document.documentElement, btn=document.getElementById('theme');
+  var saved=null; try{saved=localStorage.getItem('rw7-theme')}catch(e){}
+  if(saved==='dark'||saved==='light') root.setAttribute('data-theme',saved);
+  function label(){btn.textContent=root.getAttribute('data-theme')==='dark'?'Modo claro':'Modo oscuro'}
+  label();
+  btn.addEventListener('click',function(){
+    var dark=(root.getAttribute('data-theme')==='dark')||
+      (!root.getAttribute('data-theme')&&window.matchMedia('(prefers-color-scheme:dark)').matches);
+    var next=dark?'light':'dark'; root.setAttribute('data-theme',next);
+    try{localStorage.setItem('rw7-theme',next)}catch(e){} label();
+  });
+  var q=document.getElementById('q'), items=[].slice.call(document.querySelectorAll('#links li'));
+  function filter(){
+    var v=q.value.trim().toLowerCase();
+    items.forEach(function(li){li.style.display=(!v||li.dataset.t.indexOf(v)>=0)?'':'none'});
+  }
+  q.addEventListener('input',filter);
+  q.addEventListener('keydown',function(e){
+    if(e.key==='Escape'||e.key==='Esc'){q.value='';filter();q.blur();e.preventDefault();}
+  });
+  [].slice.call(document.querySelectorAll('#links a')).forEach(function(a){
+    a.addEventListener('click',function(){q.value='';filter();});
+  });
+  var links=[].slice.call(document.querySelectorAll('#links a'));
+  if('IntersectionObserver' in window){
+    var obs=new IntersectionObserver(function(es){
+      es.forEach(function(e){if(e.isIntersecting){
+        links.forEach(function(a){a.classList.toggle('active',a.getAttribute('href')==='#'+e.target.id)});
+      }});
+    },{rootMargin:'-10% 0px -80% 0px'});
+    document.querySelectorAll('section[id]').forEach(function(s){obs.observe(s)});
+  }
+})();
+</script>
+</body>
+</html>

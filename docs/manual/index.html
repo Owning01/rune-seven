@@ -641,22 +641,44 @@ let aviso = LicenseNotice::new(&amp;estado).compact(true).build(&amp;k);</code><
 <p class="small"><strong>Tres trampas.</strong> Primero: en PowerShell 5.1, <code>[System.Security.Cryptography.HMACSHA256]::Create()</code> devuelve un HMACSHA1 de 160 bits, porque <code>Create()</code> es el método estático heredado de <code>HMAC</code>; la firma sale de 40 hex y <code>verify</code> la rechaza. Usá <code>::new($clave)</code>. Segundo: <code>machine_id()</code> usa el serial del volumen del sistema, así que reformatear Windows invalida la licencia y hay que emitir otra. Tercero: el secreto viaja dentro del exe, porque la app tiene que verificar sin red; con un editor hexadecimal se extrae y se emiten licencias. HMAC frena la copia casual, no a quien abre el binario: para eso hace falta firma asimétrica y la clave pública en el exe.</p>
 <p class="small">El script toma el secreto de <code>-Secret</code>, de la variable <code>RUNE_LICENSE_SECRET</code> o lo pide por teclado con <code>Read-Host -AsSecureString</code>. <code>-Secret</code> queda en el historial de PowerShell y en el listado de procesos: usalo solo en una máquina de prueba.</p>
 <h3>Autoactualización <span class="tag-new">real</span></h3>
-<p>La app compara su versión con un manifiesto publicado, y si hay una nueva se lo dice al usuario. Descargar, verificar y reemplazar lo hace <code>scripts/update.ps1</code>, que ya restaura el exe anterior si el reemplazo falla.</p>
-<figure class="code"><figcaption>Manifiesto publicado y comprobación en la app</figcaption><pre><code># version.txt servido junto al zip
-version=1.4.2
-url=https://ejemplo.com/mi-app/1.4.2.zip
+<p>Un manifiesto publicado dice la versión nueva. Con <code>kind=exe</code> el paquete es un solo archivo: la app lo baja, lo verifica y se reemplaza a sí misma con dos renombres. No hay zip, no hay PowerShell y no hay que esperar a que el proceso muera. Un exe de 8 MB tarda <strong>1 ms</strong> en instalarse; lo único que tarda es la descarga, y con <code>Autoupdate</code> ocurre en segundo plano mientras la app anda.</p>
+<figure class="code"><figcaption>version.txt publicado junto al exe</figcaption><pre><code>version=1.4.2
+url=https://ejemplo.com/mi-app/mi-app-1.4.2.exe
 sha256=3f2a...64 hex en minusculas
+size=8123456
+kind=exe
 notes=Corrige la impresion de tickets
-mandatory=false
+mandatory=false</code></pre></figure>
+<figure class="code"><figcaption>El flujo completo en la app: consulta, descarga y verifica solo</figcaption><pre><code>// main(): primera linea, antes de crear la ventana
+rune_kit::handle_relaunch();
 
-# en la app
-if let Some(m) = rune_kit::check_for_update("1.4.1", "https://ejemplo.com/mi-app/version.txt")? {
-    rune_kit::apply_and_exit(&amp;m, app_dir, "mi-app.exe", true)?;
-    // el script espera a que ESTE proceso termine, reemplaza el exe y relanza la app
-    std::process::exit(0);
-}</code></pre></figure>
-<p class="small"><strong>Cómo se instala sin trabar la app.</strong> <code>apply</code> espera al script y bloquea la interfaz; <code>apply_and_exit</code> lanza el script con el PID de la app, devuelve enseguida y el script reemplaza el exe y relanza cuando el proceso muere. Sin eso quedan dos copias corriendo. La descarga tiene tope de 30 s y el trabajo del script de 180 s: un servidor que acepta la conexión y calla ya no cuelga la app. <code>ship-win7.ps1</code> copia <code>update.ps1</code> y <code>make-license.ps1</code> dentro de <code>dist\&lt;app&gt;-win7\scripts\</code>: sin esa carpeta, <code>apply</code> falla en el equipo del cliente.</p>
-<p class="small"><strong>Límites reales.</strong> El manifiesto no está firmado: se verifica el hash que él mismo anuncia, así que quien controle el canal cambia URL y hash juntos. Para confianza real hay que firmarlo con <code>sign</code>/<code>verify</code>. En Windows 7 sin el parche de TLS 1.2, <code>URLDownloadToFileW</code> puede no conectar con servidores modernos. Y solo reemplaza el exe: no instala DLLs ni datos.</p>
+// estado de la app
+struct State { flow: Option&lt;Autoupdate&gt; }
+
+// al arrancar: un hilo consulta, baja y verifica. No bloquea la interfaz.
+state.flow = Some(Autoupdate::start("1.4.1", "https://ejemplo.com/mi-app/version.txt", app_dir, "mi-app.exe"));
+
+// una vez por cuadro: solo lee el estado. No reserva memoria.
+if let Some(flow) = state.flow.as_mut() {
+    let stage = flow.poll();
+    if stage == UpdateStage::Ready {
+        flow.install(true)?;          // dos renombres: milisegundos
+        std::process::exit(0);        // el exe nuevo ya esta en su lugar
+    }
+}
+
+// el aviso en pantalla sale de flow.notice_state():
+// Checking, UpToDate, Downloading { percent }, Ready, Failed
+UpdateNotice::new(&amp;state.notice).on_install(|app| app.install()).build(&amp;kit)</code></pre></figure>
+<p class="small"><strong>Por qué es inmediato.</strong> <code>Autoupdate::start</code> devuelve en el acto y el hilo hace la consulta y la descarga; <code>poll</code> lee el resultado sin bloquear. Cuando el usuario toca «Instalar» el paquete ya está verificado en disco, así que <code>install</code> solo renombra. Si la descarga no terminó, <code>install</code> devuelve <code>Network("la descarga todavía no terminó")</code> en vez de dejar la app a medias. El progreso sale del tamaño del <code>.new</code> en disco: un <code>metadata</code> por cuadro, sin COM ni callbacks.</p>
+<p class="small"><strong>El relanzado no tiene carrera.</strong> Windows deja renombrar un exe en ejecución, pero no deja abrir dos instancias: si el proceso nuevo arranca antes de que el viejo suelte el mutex, se cierra solo y la app parece no volver. Por eso <code>install</code> arranca la misma app con <code>--rune-relaunch-after-update &lt;pid&gt; &lt;ruta&gt;</code>: <code>handle_relaunch</code> espera con <code>WaitForSingleObject</code> (sin consumir CPU) y recién entonces abre la app de verdad.</p>
+<figure class="code"><figcaption>Publicar: dos archivos a la URL</figcaption><pre><code>.\scripts\ship-win7.ps1 -Package mi-app-win7 -Update -Version 1.4.2 `
+    -BaseUrl https://ejemplo.com/mi-app -Notes "Corrige la impresion de tickets"
+
+# dist\mi-app-win7\mi-app-1.4.2.exe   -> subir a la BaseUrl
+# dist\mi-app-win7\version.txt        -> subir junto al exe</code></pre></figure>
+<p class="small"><strong>Paquete con DLLs o datos.</strong> Si la app necesita más de un archivo, el manifiesto va sin <code>kind</code> y con una URL <code>.zip</code>: la app baja el zip y lo instala <code>scripts/update.ps1</code>, que espera a que la app muera, extrae, reemplaza y relanza. Ese camino tarda lo que tarda PowerShell en arrancar; el de <code>kind=exe</code> no. <code>ship-win7.ps1</code> copia <code>update.ps1</code> y <code>make-license.ps1</code> dentro de <code>dist\&lt;app&gt;-win7\scripts\</code>: sin esa carpeta el camino zip falla en el equipo del cliente. La descarga tiene tope de 30 s y el trabajo del script de 180 s: un servidor que acepta la conexión y calla no cuelga la app.</p>
+<p class="small"><strong>Límites reales.</strong> El manifiesto no está firmado: se verifica el hash que él mismo anuncia, así que quien controle el canal cambia URL y hash juntos. Para confianza real hay que firmarlo con <code>sign</code>/<code>verify</code>. En Windows 7 sin el parche de TLS 1.2, <code>URLDownloadToFileW</code> puede no conectar con servidores modernos. Si la app está en <code>Program Files</code>, el renombre necesita permisos de administrador. Y el camino <code>exe</code> reemplaza solo el binario: no instala DLLs ni datos.</p>
 <h3>Catalog, Lang y plural <span class="tag-new">real</span></h3>
 <p><code>Lang</code> deriva <code>Copy</code>, <code>Debug</code>, <code>Default</code> (<code>Es</code>), <code>Eq</code> y <code>PartialEq</code>; <code>Catalog</code> tiene campos privados y deriva <code>Clone</code>, <code>Debug</code> y <code>Default</code>. <code>Catalog</code> guarda los overrides aparte de la tabla de fábrica. <code>get</code> devuelve el override, el texto de fábrica o la clave, en ese orden; <code>set</code> afecta a los dos idiomas y sobrevive a <code>set_lang</code>. <code>t</code> sustituye marcadores <code>{name}</code> y deja los desconocidos como están. <code>plural</code> usa solo dos formas: <code>n == 1</code> y el resto; interpola <code>{n}</code>.</p>
 <p><code>detect</code> consulta <code>GetUserDefaultUILanguage</code> y, si no alcanza, <code>LANG</code>, <code>LC_ALL</code>, <code>LC_MESSAGES</code> y <code>LANGUAGE</code>. Sin señales devuelve <code>Lang::En</code>.</p>

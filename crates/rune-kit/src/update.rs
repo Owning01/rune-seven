@@ -1,15 +1,24 @@
 //! Autoactualizacion sin dependencias HTTP: manifiesto, comparacion de versiones, descarga
-//! por urlmon, aviso en pantalla y disparo de scripts/update.ps1.
+//! por urlmon, aviso en pantalla e instalacion.
 //!
-//! El flujo es:
+//! Hay dos caminos, y el manifiesto elige con `kind=exe` (o una URL terminada en `.exe`):
 //!
-//! 1. manifest_url_for() arma la URL del manifiesto de la app.
-//! 2. check() descarga y parsea el manifiesto; devuelve Some solo si hay version nueva.
-//! 3. La app dibuja UpdateNotice con el estado que tiene.
-//! 4. apply() verifica el hash del zip y lanza el script que reemplaza los archivos.
+//! - **exe**: un solo archivo, sin zip y sin PowerShell. Se descarga a `<app>\<exe>.new`,
+//!   se verifica y se instala con dos renombres. Windows deja renombrar un exe en ejecucion,
+//!   asi que la app se reemplaza a si misma en milisegundos.
+//! - **zip**: el paquete entero con `scripts/update.ps1`, que espera a que la app muera,
+//!   extrae, reemplaza y relanza.
 //!
-//! El script hace el trabajo sucio (verificar de nuevo, extraer, renombrar y restaurar). Este
-//! modulo no toca la instalacion: si el script falla, devuelve UpdateError::Script.
+//! Para que la actualizacion sea inmediata, el flujo corto es [Autoupdate]: consulta,
+//! descarga y verifica en un hilo aparte mientras la app anda. Cuando el usuario toca
+//! "Instalar", el paquete ya esta en disco y solo quedan los renombres.
+//!
+//! El flujo manual es:
+//!
+//! 1. [manifest_url_for] arma la URL del manifiesto de la app.
+//! 2. [check_for_update] descarga y parsea el manifiesto; devuelve Some solo si hay version nueva.
+//! 3. La app dibuja [UpdateNotice] con el estado que tiene, o usa [Autoupdate] para todo.
+//! 4. [apply] o [apply_and_exit] instalan y relanzan.
 
 use std::cmp::Ordering;
 use std::fmt;
@@ -35,18 +44,48 @@ const SCRIPT_TIMEOUT: Duration = Duration::from_secs(180);
 /// Lo que publica el servidor de actualizaciones en version.txt.
 ///
 /// El texto es una linea por clave. Las lineas vacias y las que empiezan con # se ignoran.
+/// Cómo viaja la versión nueva.
+///
+/// `Exe` es el camino rápido: un solo archivo, sin zip ni PowerShell, y el reemplazo son
+/// dos renombres (milisegundos). `Zip` sigue existiendo para paquetes con DLLs, datos o
+/// varios archivos, y lo instala `scripts/update.ps1`.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PackageKind {
+    /// El paquete es el exe de la app.
+    Exe,
+    /// El paquete es un zip con la app entera.
+    Zip,
+}
+
+impl PackageKind {
+    /// La extensión de la URL decide, salvo que el manifiesto diga `kind=`.
+    /// Una URL sin extensión se trata como zip: es lo que publicaban los manifiestos viejos.
+    pub fn from_url(url: &str) -> PackageKind {
+        let path = url.split(['?', '#']).next().unwrap_or(url).trim_end();
+        if path.to_ascii_lowercase().ends_with(".exe") {
+            PackageKind::Exe
+        } else {
+            PackageKind::Zip
+        }
+    }
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct UpdateManifest {
     /// La version publicada, por ejemplo "1.4.2".
     pub version: String,
-    /// La URL del zip (o una ruta local, para pruebas y actualizaciones sin red).
+    /// La URL del paquete (o una ruta local, para pruebas y actualizaciones sin red).
     pub url: String,
-    /// El SHA-256 del zip: 64 caracteres hexadecimales.
+    /// El SHA-256 del paquete: 64 caracteres hexadecimales.
     pub sha256: String,
     /// Una linea de novedades; vacia si no hay nada que contar.
     pub notes: String,
     /// Una actualizacion obligatoria no ofrece "Despues".
     pub mandatory: bool,
+    /// Tamaño del paquete en bytes, si el servidor lo publica. 0 = no se comprueba.
+    pub size: u64,
+    /// Si el paquete es el exe solo o un zip.
+    pub kind: PackageKind,
 }
 
 /// Por que no se pudo comprobar o aplicar una actualizacion.
@@ -56,8 +95,10 @@ pub enum UpdateError {
     Network(String),
     /// El manifiesto no tiene la forma esperada.
     BadManifest(String),
-    /// El zip descargado no tiene el SHA-256 que anuncia el manifiesto.
+    /// El paquete descargado no tiene el SHA-256 que anuncia el manifiesto.
     BadHash { expected: String, got: String },
+    /// El paquete descargado no tiene el tamaño que anuncia el manifiesto.
+    BadSize { expected: u64, got: u64 },
     /// Un archivo, un directorio o un proceso no se pudo abrir.
     Io(String),
     /// update.ps1 salio con un codigo distinto de cero.
@@ -71,6 +112,9 @@ impl fmt::Display for UpdateError {
             UpdateError::BadManifest(detail) => write!(f, "manifiesto inválido: {detail}"),
             UpdateError::BadHash { expected, got } => {
                 write!(f, "hash no coincide: esperado {expected}, obtenido {got}")
+            }
+            UpdateError::BadSize { expected, got } => {
+                write!(f, "tamaño no coincide: esperado {expected} bytes, hay {got}")
             }
             UpdateError::Io(detail) => write!(f, "io: {detail}"),
             UpdateError::Script(detail) => write!(f, "update.ps1: {detail}"),
@@ -88,12 +132,35 @@ pub enum UpdateState {
     Idle,
     /// Hay una comprobacion en curso.
     Checking,
-    /// Hay una version nueva lista para instalar.
+    /// La version publicada es la misma o vieja: no hay nada que ofrecer.
+    UpToDate,
+    /// Hay una version nueva y el paquete todavia no esta en disco (un zip, que baja
+    /// `update.ps1` al instalar).
     Available(UpdateManifest),
+    /// El paquete se esta bajando a la carpeta de la app. `percent` es None si el manifiesto
+    /// no publica `size`.
+    Downloading { version: String, percent: Option<u8>, mandatory: bool },
+    /// El paquete ya esta verificado en disco: instalar son dos renombres.
+    Ready { version: String, mandatory: bool },
     /// El script esta reemplazando los archivos.
     Installing,
     /// La ultima comprobacion o instalacion fallo.
     Failed(String),
+}
+
+/// Etapa de [Autoupdate]. Es `Copy` para consultarla cada cuadro sin reservar memoria.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum UpdateStage {
+    /// Todavía se consulta el manifiesto.
+    Checking,
+    /// La versión publicada es la misma o más vieja.
+    UpToDate,
+    /// Hay versión nueva y el paquete se está bajando.
+    Downloading,
+    /// El paquete está verificado en disco: instalar son dos renombres.
+    Ready,
+    /// Falló la consulta o la descarga.
+    Failed,
 }
 
 /// Lee un manifiesto clave=valor.
@@ -103,6 +170,8 @@ pub fn parse_manifest(text: &str) -> Result<UpdateManifest, UpdateError> {
     let mut sha256 = None;
     let mut notes = String::new();
     let mut mandatory = false;
+    let mut size = 0u64;
+    let mut kind = None;
 
     for line in text.lines() {
         let line = line.trim();
@@ -121,6 +190,20 @@ pub fn parse_manifest(text: &str) -> Result<UpdateManifest, UpdateError> {
             "url" => url = Some(value.to_owned()),
             "sha256" => sha256 = Some(value.to_ascii_lowercase()),
             "notes" => notes = value.to_owned(),
+            "size" => {
+                size = value
+                    .parse::<u64>()
+                    .map_err(|_| UpdateError::BadManifest(format!("size no es un número: {value}")))?;
+            }
+            "kind" => {
+                kind = Some(match value.to_ascii_lowercase().as_str() {
+                    "exe" => PackageKind::Exe,
+                    "zip" => PackageKind::Zip,
+                    other => {
+                        return Err(UpdateError::BadManifest(format!("kind desconocido: {other}")));
+                    }
+                });
+            }
             "mandatory" => {
                 mandatory = matches!(value.to_ascii_lowercase().as_str(), "true" | "1" | "yes" | "si");
             }
@@ -139,7 +222,8 @@ pub fn parse_manifest(text: &str) -> Result<UpdateManifest, UpdateError> {
         )));
     }
 
-    Ok(UpdateManifest { version, url, sha256, notes, mandatory })
+    let kind = kind.unwrap_or_else(|| PackageKind::from_url(&url));
+    Ok(UpdateManifest { version, url, sha256, notes, mandatory, size, kind })
 }
 
 /// La URL del manifiesto de una app: base/app/version.txt.
@@ -273,6 +357,217 @@ pub fn fetch(url: &str) -> Result<Vec<u8>, UpdateError> {
     download_with_timeout(url, DOWNLOAD_TIMEOUT)
 }
 
+/// Descarga una URL a un archivo (o copia una ruta local) sin pasar por memoria.
+///
+/// Devuelve los bytes escritos. Escribir directo en la carpeta de la app deja el paquete en
+/// el mismo volumen, asi el reemplazo final es un `rename` instantaneo y no una copia.
+///
+/// La descarga corre en un hilo con un tope de espera: urlmon no acepta timeout propio y un
+/// servidor que acepta la conexion y calla colgaria la app.
+pub fn fetch_to_file(url: &str, dest: impl AsRef<Path>) -> Result<u64, UpdateError> {
+    let url = url.trim();
+    let dest = dest.as_ref();
+    if !is_http(url) {
+        return std::fs::copy(url, dest)
+            .map_err(|error| UpdateError::Io(format!("no se pudo copiar {url}: {error}")));
+    }
+    let (tx, rx) = mpsc::channel();
+    let target = url.to_owned();
+    let path = dest.to_path_buf();
+    std::thread::spawn(move || {
+        drop(tx.send(urlmon_to_file(&target, &path)));
+    });
+    match rx.recv_timeout(DOWNLOAD_TIMEOUT) {
+        Ok(result) => result,
+        Err(_) => Err(UpdateError::Network(format!(
+            "la descarga no respondió en {} segundos",
+            DOWNLOAD_TIMEOUT.as_secs()
+        ))),
+    }
+}
+
+/// Comprueba tamaño y SHA-256 de un archivo ya descargado contra el manifiesto.
+///
+/// Tambien borra el archivo cuando no coincide: un `.new` a medio bajar en la carpeta de la
+/// app confundiria a la proxima actualizacion.
+pub fn verify_file(manifest: &UpdateManifest, path: impl AsRef<Path>) -> Result<u64, UpdateError> {
+    let path = path.as_ref();
+    let size = std::fs::metadata(path)
+        .map_err(|error| UpdateError::Io(format!("no se pudo leer {}: {error}", path.display())))?
+        .len();
+    if size > MAX_BYTES {
+        drop(std::fs::remove_file(path));
+        return Err(UpdateError::Network(format!("el paquete supera el tope de 64 MB ({size} bytes)")));
+    }
+    if manifest.size != 0 && manifest.size != size {
+        drop(std::fs::remove_file(path));
+        return Err(UpdateError::BadSize { expected: manifest.size, got: size });
+    }
+    let got = crate::sha256_file(path)
+        .map_err(|error| UpdateError::Io(format!("no se pudo leer {}: {error}", path.display())))?;
+    if got != manifest.sha256 {
+        drop(std::fs::remove_file(path));
+        return Err(UpdateError::BadHash { expected: manifest.sha256.clone(), got });
+    }
+    Ok(size)
+}
+
+/// Reemplaza el exe de la app por otro ya verificado y, si se pide, relanza.
+///
+/// Son dos renombres y un `spawn`: milisegundos, sin PowerShell, sin zip y sin copiar el
+/// archivo si esta en el mismo volumen. Windows deja renombrar un exe en ejecucion (lo que
+/// no deja es borrarlo), asi que la app puede actualizarse a si misma sin un proceso aparte.
+///
+/// El exe viejo queda como `<exe>.old-<pid>`; lo borra [cleanup_stale_exe] en el proximo
+/// arranque. Si el segundo renombre falla, el primero se deshace y la instalacion queda como
+/// estaba.
+pub fn install_exe(
+    new_exe: impl AsRef<Path>,
+    app_dir: impl AsRef<Path>,
+    exe: &str,
+    relaunch: bool,
+) -> Result<(), UpdateError> {
+    let new_exe = new_exe.as_ref();
+    let app_dir = app_dir.as_ref();
+    let target = app_dir.join(exe);
+    if !new_exe.is_file() {
+        return Err(UpdateError::Io(format!("no existe el paquete {}", new_exe.display())));
+    }
+    if !target.is_file() {
+        return Err(UpdateError::Io(format!("no existe el exe a reemplazar: {}", target.display())));
+    }
+    let backup = app_dir.join(format!("{exe}.old-{}", std::process::id()));
+    std::fs::rename(&target, &backup).map_err(|error| {
+        UpdateError::Io(format!(
+            "no se pudo apartar {}: {error}. Si la app esta en Program Files, necesita permisos de administrador",
+            target.display()
+        ))
+    })?;
+    if let Err(error) = move_file(new_exe, &target) {
+        drop(std::fs::rename(&backup, &target));
+        return Err(error);
+    }
+    if relaunch {
+        relaunch_after_exit(&target)?;
+    }
+    Ok(())
+}
+
+/// El argumento que marca un proceso relanzador. No se documenta al usuario: lo pone
+/// [install_exe] y lo consume [handle_relaunch].
+pub const RELAUNCH_FLAG: &str = "--rune-relaunch-after-update";
+
+/// Relanza la app cuando el proceso viejo termina, sin PowerShell ni esperas a ciegas.
+///
+/// La ventana nueva tiene que esperar a que la vieja suelte el mutex de instancia única: si
+/// arranca antes, se cierra sola y la app parece no volver nunca. El relanzador es la misma
+/// app arrancada con [RELAUNCH_FLAG], el PID del padre y su ruta: espera con
+/// `WaitForSingleObject` (sin consumir CPU) y recién entonces abre la app de verdad.
+fn relaunch_after_exit(target: &Path) -> Result<(), UpdateError> {
+    let flag = RELAUNCH_FLAG.to_string();
+    let target_arg = target.display().to_string();
+    Command::new(target)
+        .arg(flag)
+        .arg(std::process::id().to_string())
+        .arg(target_arg)
+        .spawn()
+        .map_err(|error| UpdateError::Io(format!("no se pudo relanzar {}: {error}", target.display())))?;
+    Ok(())
+}
+
+/// Si este proceso es el relanzador de una actualización, espera al padre y abre la app.
+///
+/// Llamar como primera línea de `main`, antes de crear la ventana:
+///
+/// ```ignore
+/// fn main() {
+///     rune_kit::update::handle_relaunch();
+///     // ... la app de siempre
+/// }
+/// ```
+///
+/// Devuelve `false` en un arranque normal. Si es un relanzamiento, no vuelve: abre la app y
+/// termina este proceso.
+pub fn handle_relaunch() -> bool {
+    let args: Vec<String> = std::env::args().collect();
+    let Some(index) = args.iter().position(|arg| arg == RELAUNCH_FLAG) else {
+        return false;
+    };
+    let Some(pid) = args.get(index + 1).and_then(|pid| pid.trim().parse::<u32>().ok()) else {
+        return false;
+    };
+    let exe = args.get(index + 2).cloned().unwrap_or_else(|| args[0].clone());
+    // 120 s: lo que tarda una app en soltar el mutex al cerrarse. Si el padre se colgó, no
+    // se espera para siempre: se abre igual y el mutex decide.
+    wait_for_exit(pid, std::time::Duration::from_secs(120));
+    if let Ok(path) = std::fs::canonicalize(&exe) {
+        drop(Command::new(path).spawn());
+    }
+    std::process::exit(0);
+}
+
+/// Espera a que el proceso `pid` termine. Devuelve true si terminó antes del tope.
+#[cfg(windows)]
+fn wait_for_exit(pid: u32, timeout: std::time::Duration) -> bool {
+    const SYNCHRONIZE: u32 = 0x0010_0000;
+    const WAIT_OBJECT_0: u32 = 0;
+    unsafe extern "system" {
+        fn OpenProcess(access: u32, inherit: i32, pid: u32) -> *mut core::ffi::c_void;
+        fn WaitForSingleObject(handle: *mut core::ffi::c_void, millis: u32) -> u32;
+        fn CloseHandle(handle: *mut core::ffi::c_void) -> i32;
+    }
+    // SAFETY: el handle se cierra apenas se usa; `WaitForSingleObject` sobre un handle
+    // invalido devuelve un codigo distinto de cero y no toca memoria. `OpenProcess` con un
+    // PID inexistente devuelve null, que se comprueba antes de usar el handle.
+    unsafe {
+        let handle = OpenProcess(SYNCHRONIZE, 0, pid);
+        if handle.is_null() {
+            return true; // ya no existe
+        }
+        let millis = timeout.as_millis().min(u32::MAX as u128) as u32;
+        let code = WaitForSingleObject(handle, millis);
+        CloseHandle(handle);
+        code == WAIT_OBJECT_0
+    }
+}
+
+#[cfg(not(windows))]
+fn wait_for_exit(_pid: u32, _timeout: std::time::Duration) -> bool {
+    true
+}
+
+/// Mueve un archivo; si el destino esta en otro volumen, copia y borra el origen.
+fn move_file(from: &Path, to: &Path) -> Result<(), UpdateError> {
+    match std::fs::rename(from, to) {
+        Ok(()) => Ok(()),
+        Err(_) => {
+            std::fs::copy(from, to)
+                .map_err(|error| UpdateError::Io(format!("no se pudo copiar a {}: {error}", to.display())))?;
+            drop(std::fs::remove_file(from));
+            Ok(())
+        }
+    }
+}
+
+/// Borra los `<exe>.old-*` y los `<exe>.new` que dejaron actualizaciones anteriores.
+///
+/// Llamar al arrancar, antes de comprobar si hay una version nueva. Devuelve cuantos archivos
+/// borro (los que todavia estan abiertos por otro proceso quedan para la proxima).
+pub fn cleanup_stale_exe(app_dir: impl AsRef<Path>) -> usize {
+    let Ok(entries) = std::fs::read_dir(app_dir) else {
+        return 0;
+    };
+    let mut removed = 0;
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
+        let stale = name.contains(".exe.old") || name.ends_with(".exe.new");
+        if stale && std::fs::remove_file(entry.path()).is_ok() {
+            removed += 1;
+        }
+    }
+    removed
+}
+
 /// Corre la descarga en un hilo y abandona a los DOWNLOAD_TIMEOUT si no responde.
 ///
 /// El hilo no se puede matar; si el servidor deja la conexion abierta sin datos, queda
@@ -312,9 +607,8 @@ unsafe extern "system" {
 }
 
 #[cfg(windows)]
-fn download(url: &str) -> Result<Vec<u8>, UpdateError> {
+fn urlmon_to_file(url: &str, path: &Path) -> Result<u64, UpdateError> {
     use std::os::windows::ffi::OsStrExt;
-    let path = temp_path("rune-update-download", "zip");
     let url_wide: Vec<u16> = url.encode_utf16().chain(std::iter::once(0)).collect();
     let file_wide: Vec<u16> = path.as_os_str().encode_wide().chain(std::iter::once(0)).collect();
     // SAFETY: las dos cadenas terminan en cero y viven hasta que vuelve la llamada; urlmon
@@ -323,18 +617,32 @@ fn download(url: &str) -> Result<Vec<u8>, UpdateError> {
         URLDownloadToFileW(std::ptr::null_mut(), url_wide.as_ptr(), file_wide.as_ptr(), 0, std::ptr::null_mut())
     };
     if result < 0 {
-        drop(std::fs::remove_file(&path));
-        return Err(UpdateError::Network(format!("URLDownloadToFileW fallo con 0x{:08X}", result as u32)));
+        drop(std::fs::remove_file(path));
+        return Err(UpdateError::Network(format!("URLDownloadToFileW falló con 0x{:08X}", result as u32)));
     }
-    let size = std::fs::metadata(&path).map_err(|e| {
-        drop(std::fs::remove_file(&path));
-        UpdateError::Io(format!("no se pudo leer {}: {e}", path.display()))
-    })?;
-    if size.len() > MAX_BYTES {
-        drop(std::fs::remove_file(&path));
-        return Err(UpdateError::Network(format!("la descarga supera el tope de 64 MB ({} bytes)", size.len())));
+    let size = std::fs::metadata(path)
+        .map_err(|error| {
+            drop(std::fs::remove_file(path));
+            UpdateError::Io(format!("no se pudo leer {}: {error}", path.display()))
+        })?
+        .len();
+    if size > MAX_BYTES {
+        drop(std::fs::remove_file(path));
+        return Err(UpdateError::Network(format!("la descarga supera el tope de 64 MB ({size} bytes)")));
     }
-    let bytes = std::fs::read(&path).map_err(|e| UpdateError::Io(format!("no se pudo leer {}: {e}", path.display())));
+    Ok(size)
+}
+
+#[cfg(not(windows))]
+fn urlmon_to_file(_url: &str, _path: &Path) -> Result<u64, UpdateError> {
+    Err(UpdateError::Network("solo Windows".to_owned()))
+}
+
+#[cfg(windows)]
+fn download(url: &str) -> Result<Vec<u8>, UpdateError> {
+    let path = temp_path("rune-update-download", "zip");
+    let bytes = urlmon_to_file(url, &path)
+        .and_then(|_| std::fs::read(&path).map_err(|error| UpdateError::Io(format!("no se pudo leer {}: {error}", path.display()))));
     drop(std::fs::remove_file(&path));
     bytes
 }
@@ -358,16 +666,22 @@ pub fn check_for_update(current: &str, manifest_url: &str) -> Result<Option<Upda
 /// url puede ser http/https o una ruta local (una actualizacion copiada a mano). Si el hash
 /// no coincide, devuelve UpdateError::BadHash antes de escribir el zip o ejecutar el script:
 /// la instalacion queda intacta.
+///
+/// Con un manifiesto `kind=exe` (o una URL terminada en `.exe`) no usa el script: descarga a
+/// `<app>\<exe>.new`, verifica y hace dos renombres. Ver [install_exe].
 pub fn apply(manifest: &UpdateManifest, app_dir: &Path, exe: &str, restart: bool) -> Result<(), UpdateError> {
     prepare(manifest, app_dir, exe, restart, None)
 }
 
-/// Igual que apply, pero el script espera a que ESTE proceso termine antes de reemplazar
-/// el exe y relanzarlo. Devuelve en cuanto el script arranca.
+/// Actualiza desde la propia app y deja todo listo para cerrarse.
 ///
-/// Es la forma correcta de actualizar desde la propia app: Windows no deja reemplazar un
-/// exe en ejecucion, y lanzar el nuevo sin cerrar el viejo deja dos copias abiertas. La
-/// app tiene que cerrarse despues de recibir Ok; si no, el script espera y avisa.
+/// Con `kind=exe` es instantáneo: descarga a la carpeta de la app, verifica, renombra el exe
+/// en ejecución y relanza. Windows deja renombrar un exe abierto, así que no hace falta
+/// esperar a morir ni lanzar PowerShell. La app tiene que hacer `std::process::exit(0)` en la
+/// línea siguiente: si sigue viva, quedan dos instancias por unos milisegundos.
+///
+/// Con un zip sigue lanzando `scripts/update.ps1` con el PID: el script espera a que la app
+/// muera, extrae, reemplaza y relanza.
 pub fn apply_and_exit(
     manifest: &UpdateManifest,
     app_dir: &Path,
@@ -377,8 +691,8 @@ pub fn apply_and_exit(
     prepare(manifest, app_dir, exe, restart, Some(std::process::id()))
 }
 
-/// Descarga, verifica el hash y lanza el script. Con wait_pid el script espera a ese
-/// proceso y la llamada no espera al script.
+/// Descarga, verifica el hash e instala. Con `kind=exe` el reemplazo es en el acto; con un
+/// zip lanza el script (y con wait_pid el script espera a ese proceso).
 fn prepare(
     manifest: &UpdateManifest,
     app_dir: &Path,
@@ -386,6 +700,11 @@ fn prepare(
     restart: bool,
     wait_pid: Option<u32>,
 ) -> Result<(), UpdateError> {
+    // Camino rápido: un solo exe. Sin zip, sin PowerShell y sin copia entre volúmenes:
+    // descargar dentro de la carpeta de la app deja el reemplazo en dos renombres.
+    if manifest.kind == PackageKind::Exe {
+        return install_downloaded(manifest, app_dir, exe, restart);
+    }
     let source = manifest.url.trim();
     let bytes = if is_http(source) {
         fetch(source)?
@@ -490,6 +809,278 @@ fn prepare(
     Err(UpdateError::Script(detail))
 }
 
+/// Descarga el exe a `<app>\<exe>.new`, lo verifica y lo pone en su lugar.
+///
+/// No usa PowerShell. El archivo temporal vive en la carpeta de la app para que el rename
+/// final no cruce volúmenes. Si algo falla, el `.new` se borra y la instalación queda como
+/// estaba.
+fn install_downloaded(
+    manifest: &UpdateManifest,
+    app_dir: &Path,
+    exe: &str,
+    restart: bool,
+) -> Result<(), UpdateError> {
+    let staged = app_dir.join(format!("{exe}.new"));
+    let prepared = fetch_to_file(&manifest.url, &staged).and_then(|_| verify_file(manifest, &staged));
+    if let Err(error) = prepared {
+        drop(std::fs::remove_file(&staged));
+        return Err(error);
+    }
+    install_exe(&staged, app_dir, exe, restart)
+}
+
+/// Descarga del exe en segundo plano, para que instalar no espere a la red.
+///
+/// Se arranca cuando aparece la version nueva y se consulta en cada cuadro con
+/// [is_ready](UpdateDownload::is_ready). Cuando esta listo, `install` son dos renombres: la
+/// app cambia de version en milisegundos, con la descarga ya hecha.
+///
+/// No se puede construir a mano: [start](UpdateDownload::start) devuelve `None` para un zip,
+/// porque ese flujo depende de `scripts/update.ps1`.
+pub struct UpdateDownload {
+    manifest: UpdateManifest,
+    staged: PathBuf,
+    rx: mpsc::Receiver<Result<(), UpdateError>>,
+    outcome: Option<Result<(), UpdateError>>,
+}
+
+impl UpdateDownload {
+    /// Arranca la descarga y la verificación en un hilo. `None` si el paquete es un zip.
+    pub fn start(
+        manifest: &UpdateManifest,
+        app_dir: impl AsRef<Path>,
+        exe: &str,
+    ) -> Option<UpdateDownload> {
+        if manifest.kind != PackageKind::Exe {
+            return None;
+        }
+        let staged = app_dir.as_ref().join(format!("{exe}.new"));
+        let (tx, rx) = mpsc::channel();
+        let inside = manifest.clone();
+        let owned = manifest.clone();
+        let path = staged.clone();
+        std::thread::spawn(move || {
+            let result = fetch_to_file(&inside.url, &path)
+                .and_then(|_| verify_file(&inside, &path))
+                .map(|_| ());
+            drop(tx.send(result));
+        });
+        Some(UpdateDownload { manifest: owned, staged, rx, outcome: None })
+    }
+
+    /// El manifiesto que se está preparando.
+    pub fn manifest(&self) -> &UpdateManifest {
+        &self.manifest
+    }
+
+    /// True cuando el hilo terminó, bien o mal. No bloquea.
+    pub fn is_ready(&mut self) -> bool {
+        if self.outcome.is_none()
+            && let Ok(result) = self.rx.try_recv()
+        {
+            self.outcome = Some(result);
+        }
+        self.outcome.is_some()
+    }
+
+    /// El error de la descarga, si falló.
+    pub fn error(&mut self) -> Option<&UpdateError> {
+        let _ = self.is_ready();
+        match self.outcome.as_ref() {
+            Some(Err(error)) => Some(error),
+            _ => None,
+        }
+    }
+
+    /// Avance de la descarga entre 0 y 1, leído del tamaño del archivo en disco.
+    ///
+    /// No hay callbacks en urlmon sin COM: mirar el `.new` cuesta un `metadata` por cuadro y
+    /// funciona con cualquier servidor. `None` si el manifiesto no publica `size`.
+    pub fn progress(&self) -> Option<f32> {
+        if self.manifest.size == 0 {
+            return None;
+        }
+        if self.outcome.is_some() {
+            return Some(1.0);
+        }
+        let done = std::fs::metadata(&self.staged).map(|meta| meta.len()).unwrap_or(0);
+        let ratio = done as f64 / self.manifest.size as f64;
+        Some(ratio.clamp(0.0, 1.0) as f32)
+    }
+
+    /// Reemplaza el exe y relanza. El archivo ya está descargado y verificado: son dos
+    /// renombres. La app tiene que cerrarse apenas vuelve esta función.
+    pub fn install(
+        mut self,
+        app_dir: impl AsRef<Path>,
+        exe: &str,
+        relaunch: bool,
+    ) -> Result<(), UpdateError> {
+        if self.outcome.is_none() {
+            self.outcome = self.rx.try_recv().ok();
+        }
+        let outcome = self
+            .outcome
+            .take()
+            .ok_or_else(|| UpdateError::Network("la descarga todavía no terminó".to_owned()))?;
+        outcome?;
+        install_exe(&self.staged, app_dir, exe, relaunch)
+    }
+}
+
+
+/// Comprueba, descarga y deja lista una actualización en un solo hilo.
+///
+/// Es el flujo corto de [check_for_update] más [UpdateDownload]: el hilo consulta el
+/// manifiesto y, si hay versión nueva, baja y verifica el paquete sin tocar la interfaz. Al
+/// terminar, `install` son dos renombres y un `spawn`: la app cambia de versión en
+/// milisegundos, sin importar cuánto pese el exe ni cuánto tarde la red.
+///
+/// Se consulta con [poll](Autoupdate::poll) una vez por cuadro; no bloquea y no abre hilos
+/// nuevos por llamada.
+///
+/// ```ignore
+/// let mut flow = Autoupdate::start("1.4.1", "https://ejemplo.com/version.txt", app_dir, "mi-app.exe");
+/// // una vez por cuadro:
+/// if flow.poll() == UpdateStage::Ready {
+///     flow.install(true)?;
+///     std::process::exit(0);
+/// }
+/// ```
+pub struct Autoupdate {
+    app_dir: PathBuf,
+    exe: String,
+    stage: UpdateStage,
+    manifest: Option<UpdateManifest>,
+    download: Option<UpdateDownload>,
+    error: Option<UpdateError>,
+    rx: mpsc::Receiver<Result<Option<UpdateManifest>, UpdateError>>,
+}
+
+impl Autoupdate {
+    /// Arranca la consulta y vuelve enseguida. El hilo muere solo cuando contesta.
+    pub fn start(current: &str, manifest_url: &str, app_dir: impl AsRef<Path>, exe: &str) -> Autoupdate {
+        let (tx, rx) = mpsc::channel();
+        let current = current.to_owned();
+        let url = manifest_url.to_owned();
+        std::thread::spawn(move || {
+            drop(tx.send(check_for_update(&current, &url)));
+        });
+        Autoupdate {
+            app_dir: app_dir.as_ref().to_path_buf(),
+            exe: exe.to_owned(),
+            stage: UpdateStage::Checking,
+            manifest: None,
+            download: None,
+            error: None,
+            rx,
+        }
+    }
+
+    /// Avanza la máquina de estados y devuelve la etapa actual. Nunca bloquea.
+    pub fn poll(&mut self) -> UpdateStage {
+        match self.stage {
+            UpdateStage::Checking => match self.rx.try_recv() {
+                Ok(Ok(Some(manifest))) => {
+                    // Un exe se prefetchea: cuando el usuario toque "Instalar" ya está en
+                    // disco. Un zip lo baja `update.ps1`, así que queda Available.
+                    self.download = UpdateDownload::start(&manifest, &self.app_dir, &self.exe);
+                    self.stage = if self.download.is_some() {
+                        UpdateStage::Downloading
+                    } else {
+                        UpdateStage::Ready
+                    };
+                    self.manifest = Some(manifest);
+                }
+                Ok(Ok(None)) => self.stage = UpdateStage::UpToDate,
+                Ok(Err(error)) => {
+                    self.error = Some(error);
+                    self.stage = UpdateStage::Failed;
+                }
+                Err(mpsc::TryRecvError::Empty) => {}
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    self.error = Some(UpdateError::Network("la consulta se cortó".to_owned()));
+                    self.stage = UpdateStage::Failed;
+                }
+            },
+            UpdateStage::Downloading => {
+                if let Some(download) = self.download.as_mut()
+                    && download.is_ready()
+                {
+                    let (next, error) = match download.error() {
+                        Some(error) => (UpdateStage::Failed, Some(error.clone())),
+                        None => (UpdateStage::Ready, None),
+                    };
+                    self.stage = next;
+                    self.error = error;
+                }
+            }
+            _ => {}
+        }
+        self.stage
+    }
+
+    /// La etapa actual, sin avanzar.
+    pub fn stage(&self) -> UpdateStage {
+        self.stage
+    }
+
+    /// El manifiesto encontrado, si hay versión nueva.
+    pub fn manifest(&self) -> Option<&UpdateManifest> {
+        self.manifest.as_ref()
+    }
+
+    /// El error de la consulta o de la descarga.
+    pub fn error(&self) -> Option<&UpdateError> {
+        self.error.as_ref()
+    }
+
+    /// Avance de la descarga entre 0 y 1. `None` mientras se consulta o sin `size` en el
+    /// manifiesto.
+    pub fn progress(&self) -> Option<f32> {
+        self.download.as_ref().and_then(UpdateDownload::progress)
+    }
+
+    /// Traduce la etapa a lo que dibuja [UpdateNotice]. Reserva memoria: llamar solo al
+    /// repintar el aviso.
+    pub fn notice_state(&self) -> UpdateState {
+        let version = || self.manifest.as_ref().map(|m| m.version.clone()).unwrap_or_default();
+        let mandatory = || self.manifest.as_ref().is_some_and(|m| m.mandatory);
+        match self.stage {
+            UpdateStage::Checking => UpdateState::Checking,
+            UpdateStage::UpToDate => UpdateState::UpToDate,
+            UpdateStage::Downloading => UpdateState::Downloading {
+                version: version(),
+                percent: self.progress().map(|p| (p * 100.0).round().clamp(0.0, 100.0) as u8),
+                mandatory: mandatory(),
+            },
+            UpdateStage::Ready => match (&self.manifest, self.download.is_some()) {
+                (Some(manifest), false) => UpdateState::Available(manifest.clone()),
+                _ => UpdateState::Ready { version: version(), mandatory: mandatory() },
+            },
+            UpdateStage::Failed => UpdateState::Failed(
+                self.error.as_ref().map(|e| e.to_string()).unwrap_or_else(|| "error desconocido".to_owned()),
+            ),
+        }
+    }
+
+    /// Instala lo descargado y, si se pide, relanza. Con `kind=exe` son dos renombres y un
+    /// `spawn`: la llamada vuelve en milisegundos.
+    ///
+    /// La app tiene que llamar `std::process::exit(0)` apenas recibe `Ok`: el exe nuevo ya
+    /// está en su lugar y este proceso todavía tiene abierto el anterior.
+    pub fn install(self, relaunch: bool) -> Result<(), UpdateError> {
+        let Some(manifest) = self.manifest else {
+            return Err(UpdateError::Network("no hay actualización pendiente".to_owned()));
+        };
+        if let Some(download) = self.download {
+            return download.install(&self.app_dir, &self.exe, relaunch);
+        }
+        apply_and_exit(&manifest, &self.app_dir, &self.exe, relaunch)
+    }
+}
+
+
 /// Busca scripts/update.ps1 en la app o en el layout del repo (app_dir\..\..\scripts).
 fn locate_script(app_dir: &Path) -> Result<PathBuf, UpdateError> {
     let direct = app_dir.join("scripts").join("update.ps1");
@@ -576,6 +1167,26 @@ impl UpdateNotice {
                 false,
                 Actions::Available { later: !manifest.mandatory },
             ),
+            UpdateState::Downloading { version, percent, mandatory } => (
+                format!("Descargando la versión {version}…"),
+                match percent {
+                    Some(p) => format!("{p} %"),
+                    None => String::new(),
+                },
+                c.info,
+                false,
+                Actions::Available { later: !*mandatory },
+            ),
+            UpdateState::Ready { version, mandatory } => (
+                format!("Versión {version} lista"),
+                "Se instala en un segundo.".to_owned(),
+                c.info,
+                false,
+                Actions::Available { later: !*mandatory },
+            ),
+            UpdateState::UpToDate => {
+                ("Ya tenés la última versión".to_owned(), String::new(), c.info, false, Actions::None)
+            }
             UpdateState::Installing => {
                 ("Instalando actualización…".to_owned(), String::new(), c.info, false, Actions::None)
             }
@@ -684,7 +1295,341 @@ mod tests {
             sha256: "0".repeat(64),
             notes: "Corrige el cierre al imprimir tickets largos.".to_owned(),
             mandatory: false,
+            size: 0,
+            kind: PackageKind::Zip,
         }
+    }
+
+    /// Un directorio propio por test, sin relojes: pid + contador.
+    fn temp_dir(tag: &str) -> PathBuf {
+        use std::sync::atomic::{AtomicU64, Ordering as Atomic};
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let n = NEXT.fetch_add(1, Atomic::Relaxed);
+        let dir = std::env::temp_dir().join(format!("rune-update-{tag}-{}-{n}", std::process::id()));
+        drop(fs::remove_dir_all(&dir));
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn el_relanzador_espera_a_que_el_padre_muera() {
+        // Un hijo que termina enseguida: la espera tiene que volver true, no colgarse.
+        let mut child = if cfg!(windows) {
+            Command::new("cmd").args(["/c", "exit 0"]).spawn().unwrap()
+        } else {
+            Command::new("true").spawn().unwrap()
+        };
+        let started = std::time::Instant::now();
+        assert!(wait_for_exit(child.id(), std::time::Duration::from_secs(30)));
+        let took = started.elapsed();
+        assert!(took < std::time::Duration::from_secs(30), "tardó {took:?}");
+        drop(child.wait());
+        // Un PID que ya no existe también termina la espera.
+        assert!(wait_for_exit(u32::MAX - 1, std::time::Duration::from_millis(50)));
+    }
+
+    #[test]
+    fn un_arranque_normal_no_es_un_relanzamiento() {
+        assert!(!handle_relaunch(), "sin el flag, la app sigue su curso");
+    }
+
+    #[test]
+    fn el_manifiesto_elige_exe_por_extension_o_por_kind() {
+        let base = "version=1.0.0\nsha256=".to_owned() + &"a".repeat(64);
+        let exe = parse_manifest(&format!("{base}\nurl=https://e/app-1.0.0.exe\n")).unwrap();
+        assert_eq!(exe.kind, PackageKind::Exe);
+        let zip = parse_manifest(&format!("{base}\nurl=https://e/app.zip\n")).unwrap();
+        assert_eq!(zip.kind, PackageKind::Zip, "un zip sigue siendo zip");
+        let sin_extension = parse_manifest(&format!("{base}\nurl=https://e/descargar\n")).unwrap();
+        assert_eq!(sin_extension.kind, PackageKind::Zip, "sin extensión, el camino seguro");
+        let forzado = parse_manifest(&format!("{base}\nurl=https://e/descargar\nkind=exe\nsize=1234\n")).unwrap();
+        assert_eq!(forzado.kind, PackageKind::Exe);
+        assert_eq!(forzado.size, 1234);
+        let malo = parse_manifest(&format!("{base}\nurl=https://e/app.zip\nkind=msi\n"));
+        assert!(matches!(malo, Err(UpdateError::BadManifest(_))));
+    }
+
+    #[test]
+    fn install_exe_es_un_rename_y_deja_respaldo() {
+        let dir = temp_dir("install");
+        let app = dir.join("mi-app.exe");
+        let staged = dir.join("mi-app.exe.new");
+        fs::write(&app, b"viejo").unwrap();
+        fs::write(&staged, b"nuevo").unwrap();
+        let started = std::time::Instant::now();
+        install_exe(&staged, &dir, "mi-app.exe", false).unwrap();
+        let took = started.elapsed();
+        assert_eq!(fs::read(&app).unwrap(), b"nuevo", "el exe nuevo queda en su lugar");
+        assert!(!staged.exists(), "el .new se movió");
+        let backup = dir.join(format!("mi-app.exe.old-{}", std::process::id()));
+        assert_eq!(fs::read(&backup).unwrap(), b"viejo", "el viejo queda como .old");
+        // Un rename no crece con el tamaño del archivo: con 4 KB tiene que ser instantáneo.
+        assert!(took.as_millis() < 250, "tardó {took:?}");
+
+        assert_eq!(cleanup_stale_exe(&dir), 1, "el arranque borra el respaldo");
+        assert!(!backup.exists());
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn install_exe_restaura_si_no_puede_mover_el_nuevo() {
+        let dir = temp_dir("restore");
+        let app = dir.join("mi-app.exe");
+        fs::write(&app, b"viejo").unwrap();
+        let missing = dir.join("no-existe.exe.new");
+        let error = install_exe(&missing, &dir, "mi-app.exe", false);
+        assert!(matches!(error, Err(UpdateError::Io(_))), "{error:?}");
+        assert_eq!(fs::read(&app).unwrap(), b"viejo", "la instalación queda intacta");
+        assert!(!dir.join(format!("mi-app.exe.old-{}", std::process::id())).exists());
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn verify_file_borra_lo_que_no_coincide() {
+        let dir = temp_dir("verify");
+        let file = dir.join("paquete.exe");
+        fs::write(&file, b"contenido").unwrap();
+        let mut manifest = sample();
+        manifest.sha256 = crate::sha256_hex(b"contenido");
+        manifest.kind = PackageKind::Exe;
+        manifest.size = 9;
+        assert_eq!(verify_file(&manifest, &file).unwrap(), 9);
+
+        fs::write(&file, b"otra cosa!").unwrap();
+        let error = verify_file(&manifest, &file);
+        assert!(matches!(error, Err(UpdateError::BadSize { .. })), "el tamaño primero: {error:?}");
+        assert!(!file.exists(), "un paquete que no coincide no se queda en la carpeta");
+
+        fs::write(&file, b"contenido").unwrap();
+        manifest.size = 0;
+        manifest.sha256 = "b".repeat(64);
+        assert!(matches!(verify_file(&manifest, &file), Err(UpdateError::BadHash { .. })));
+        assert!(!file.exists());
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn el_prefetch_descarga_local_y_lo_instala_sin_red() {
+        let source = temp_dir("source");
+        let app_dir = temp_dir("prefetch");
+        let payload = b"binario nuevo".repeat(1000);
+        let package = source.join("mi-app-1.1.0.exe");
+        fs::write(&package, &payload).unwrap();
+        fs::write(app_dir.join("mi-app.exe"), b"viejo").unwrap();
+
+        let mut manifest = sample();
+        manifest.url = package.to_string_lossy().into_owned();
+        manifest.sha256 = crate::sha256_hex(&payload);
+        manifest.kind = PackageKind::Exe;
+        manifest.size = payload.len() as u64;
+
+        let mut download = UpdateDownload::start(&manifest, &app_dir, "mi-app.exe").expect("modo exe");
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while !download.is_ready() && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert!(download.is_ready(), "la descarga no terminó");
+        assert!(download.error().is_none(), "{:?}", download.error());
+        download.install(&app_dir, "mi-app.exe", false).unwrap();
+        assert_eq!(fs::read(app_dir.join("mi-app.exe")).unwrap(), payload);
+        drop(fs::remove_dir_all(&source));
+        drop(fs::remove_dir_all(&app_dir));
+    }
+
+    #[test]
+    fn apply_instala_un_exe_local_sin_script() {
+        let source = temp_dir("apply-src");
+        let app_dir = temp_dir("apply-app");
+        let payload = b"exe nuevo".repeat(2000);
+        let package = source.join("mi-app-1.5.0.exe");
+        fs::write(&package, &payload).unwrap();
+        fs::write(app_dir.join("mi-app.exe"), b"viejo").unwrap();
+
+        let mut manifest = sample();
+        manifest.version = "1.5.0".to_owned();
+        manifest.url = package.to_string_lossy().into_owned();
+        manifest.sha256 = crate::sha256_hex(&payload);
+        manifest.kind = PackageKind::Exe;
+        manifest.size = payload.len() as u64;
+
+        apply(&manifest, &app_dir, "mi-app.exe", false).unwrap();
+        assert_eq!(fs::read(app_dir.join("mi-app.exe")).unwrap(), payload);
+        assert!(!app_dir.join("mi-app.exe.new").exists(), "no queda el temporal");
+        assert!(app_dir.join(format!("mi-app.exe.old-{}", std::process::id())).exists());
+        assert_eq!(cleanup_stale_exe(&app_dir), 1);
+        drop(fs::remove_dir_all(&source));
+        drop(fs::remove_dir_all(&app_dir));
+    }
+
+    #[test]
+    fn apply_con_hash_malo_deja_la_instalacion_como_estaba() {
+        let source = temp_dir("apply-bad-src");
+        let app_dir = temp_dir("apply-bad-app");
+        let package = source.join("mi-app-1.5.0.exe");
+        fs::write(&package, b"paquete").unwrap();
+        fs::write(app_dir.join("mi-app.exe"), b"viejo").unwrap();
+
+        let mut manifest = sample();
+        manifest.url = package.to_string_lossy().into_owned();
+        manifest.sha256 = "c".repeat(64);
+        manifest.kind = PackageKind::Exe;
+
+        assert!(matches!(apply(&manifest, &app_dir, "mi-app.exe", false), Err(UpdateError::BadHash { .. })));
+        assert_eq!(fs::read(app_dir.join("mi-app.exe")).unwrap(), b"viejo");
+        assert!(!app_dir.join("mi-app.exe.new").exists(), "el paquete malo no queda");
+        drop(fs::remove_dir_all(&source));
+        drop(fs::remove_dir_all(&app_dir));
+    }
+
+    #[test]
+    fn el_prefetch_no_se_ofrece_para_un_zip() {
+        let manifest = sample();
+        assert!(UpdateDownload::start(&manifest, std::env::temp_dir(), "mi-app.exe").is_none());
+    }
+
+    /// Un servidor HTTP de una sola respuesta, en un puerto libre del loopback.
+    fn serve_once(body: String) -> Option<u16> {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").ok()?;
+        let port = listener.local_addr().ok()?.port();
+        std::thread::spawn(move || {
+            if let Ok((mut stream, _)) = listener.accept() {
+                let mut buffer = [0u8; 2048];
+                drop(stream.read(&mut buffer));
+                let response =
+                    format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+                drop(stream.write_all(response.as_bytes()));
+            }
+        });
+        Some(port)
+    }
+
+    #[test]
+    fn el_flujo_completo_consulta_baja_y_deja_listo_sin_powershell() {
+        let app_dir = temp_dir("flow");
+        let payload = b"binario de la version nueva".repeat(500);
+        let package = app_dir.join("paquete-2.0.0.exe");
+        fs::write(&package, &payload).unwrap();
+        fs::write(app_dir.join("mi-app.exe"), b"viejo").unwrap();
+
+        let manifest = format!(
+            "version=2.0.0\nurl={}\nsize={}\nkind=exe\nsha256={}\nnotes=Prueba\n",
+            package.display(),
+            payload.len(),
+            crate::sha256_hex(&payload)
+        );
+        let Some(port) = serve_once(manifest) else {
+            return; // sin loopback no se puede probar; el resto del modulo no depende de esto
+        };
+
+        let url = format!("http://127.0.0.1:{port}/version.txt");
+        let mut flow = Autoupdate::start("1.0.0", &url, &app_dir, "mi-app.exe");
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        while flow.poll() == UpdateStage::Checking && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert_eq!(flow.stage(), UpdateStage::Downloading, "{:?}", flow.error());
+        assert_eq!(flow.manifest().map(|m| m.version.as_str()), Some("2.0.0"));
+        while flow.stage() == UpdateStage::Downloading && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            let _ = flow.poll();
+        }
+        assert_eq!(flow.stage(), UpdateStage::Ready, "{:?}", flow.error());
+        assert_eq!(
+            flow.notice_state(),
+            UpdateState::Ready { version: "2.0.0".to_owned(), mandatory: false },
+            "el aviso dice que ya está listo"
+        );
+
+        let started = std::time::Instant::now();
+        flow.install(false).unwrap();
+        let took = started.elapsed();
+        assert_eq!(fs::read(app_dir.join("mi-app.exe")).unwrap(), payload, "el exe quedó reemplazado");
+        // Los renombres no dependen del tamaño: 12 KB tienen que ser menos de 250 ms.
+        assert!(took.as_millis() < 250, "instalar tardó {took:?}");
+        assert_eq!(cleanup_stale_exe(&app_dir), 1);
+        drop(fs::remove_file(&package));
+        drop(fs::remove_dir_all(&app_dir));
+    }
+
+    #[test]
+    fn el_flujo_sin_version_nueva_queda_al_dia() {
+        let manifest = "version=1.0.0\nurl=https://e/app-1.0.0.exe\nsha256=".to_owned() + &"a".repeat(64);
+        let Some(port) = serve_once(manifest) else {
+            return;
+        };
+        let url = format!("http://127.0.0.1:{port}/version.txt");
+        let mut flow = Autoupdate::start("1.0.0", &url, std::env::temp_dir(), "mi-app.exe");
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        while flow.poll() == UpdateStage::Checking && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert_eq!(flow.stage(), UpdateStage::UpToDate, "{:?}", flow.error());
+        assert_eq!(flow.notice_state(), UpdateState::UpToDate);
+        assert!(matches!(flow.install(false), Err(UpdateError::Network(_))), "sin paquete no se instala");
+    }
+
+    #[test]
+    fn una_falla_de_red_termina_en_failed_con_el_motivo() {
+        // Puerto cerrado: urlmon falla y el aviso tiene que decir por qué.
+        let mut flow = Autoupdate::start("1.0.0", "http://127.0.0.1:9/version.txt", std::env::temp_dir(), "mi-app.exe");
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(40);
+        while flow.poll() == UpdateStage::Checking && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert_eq!(flow.stage(), UpdateStage::Failed);
+        assert!(flow.error().is_some());
+        assert!(matches!(flow.notice_state(), UpdateState::Failed(_)));
+    }
+
+    #[test]
+    fn el_aviso_muestra_el_porcentaje_de_la_descarga() {
+        let app_dir = temp_dir("notice-progress");
+        let mut manifest = sample();
+        manifest.kind = PackageKind::Exe;
+        manifest.size = 1000;
+        // El `.new` a medio bajar es lo que mira `progress`: un metadata por cuadro, sin COM.
+        let staged = app_dir.join("mi-app.exe.new");
+        fs::write(&staged, vec![0u8; 250]).unwrap();
+        let (_tx, rx) = mpsc::channel();
+        let download =
+            UpdateDownload { manifest: manifest.clone(), staged: staged.clone(), rx, outcome: None };
+        assert_eq!(download.progress(), Some(0.25), "250 de 1000 bytes");
+
+        let flow = Autoupdate {
+            app_dir: app_dir.clone(),
+            exe: "mi-app.exe".to_owned(),
+            stage: UpdateStage::Downloading,
+            manifest: Some(manifest.clone()),
+            download: Some(download),
+            error: None,
+            rx: mpsc::channel().1,
+        };
+        assert_eq!(
+            flow.notice_state(),
+            UpdateState::Downloading { version: "1.4.2".to_owned(), percent: Some(25), mandatory: false }
+        );
+
+        // Sin `size` en el manifiesto el aviso no inventa un porcentaje.
+        let mut sin_size = manifest;
+        sin_size.size = 0;
+        let (_tx, rx) = mpsc::channel();
+        let download = UpdateDownload { manifest: sin_size.clone(), staged: staged.clone(), rx, outcome: None };
+        assert_eq!(download.progress(), None);
+        assert!(matches!(
+            Autoupdate {
+                app_dir: app_dir.clone(),
+                exe: "mi-app.exe".to_owned(),
+                stage: UpdateStage::Downloading,
+                manifest: Some(sin_size),
+                download: Some(download),
+                error: None,
+                rx: mpsc::channel().1,
+            }
+            .notice_state(),
+            UpdateState::Downloading { percent: None, .. }
+        ));
+        drop(fs::remove_dir_all(&app_dir));
     }
 
     #[test]

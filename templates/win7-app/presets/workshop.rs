@@ -236,7 +236,11 @@ pub fn app(title: &'static str) {
         .run();
 }
 
-fn main() { app("Mi App Win7"); }
+fn main() {
+    // Si este proceso es el relanzador de una actualizacion, espera al proceso viejo y
+    // abre la app nueva. Devuelve enseguida en un arranque normal.
+    rune_kit::handle_relaunch();
+    app("Mi App Win7"); }
 
 #[cfg(test)]
 mod tests {

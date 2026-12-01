@@ -15,11 +15,18 @@ Siempre deja en <out>:
 Con -Zip agrega <app>-win7-<arch>.zip con esos tres archivos.
 -Lean compila sin fuentes embebidas: el exe usa Segoe UI/Tahoma y pesa menos.
 
+Con -Update -Version 1.4.2 -BaseUrl https://ejemplo.com/mi-app agrega:
+  <app>-1.4.2.exe    el mismo exe, con el nombre que lleva la URL
+  version.txt        el manifiesto para update::Autoupdate (kind=exe, size y sha256)
+Son los dos archivos que se suben. Con kind=exe la actualizacion no usa zip ni
+PowerShell: descarga, dos renombres y listo.
+
 .EXAMPLE
 .\scripts\ship-win7.ps1 -Package mi-app-win7
 .\scripts\ship-win7.ps1 -Package mi-app-win7 -Arch x86 -Size
 .\scripts\ship-win7.ps1 -Package mi-app-win7 -Zip
 .\scripts\ship-win7.ps1 -Package mi-app-win7 -Lean -Zip
+.\scripts\ship-win7.ps1 -Package mi-app-win7 -Update -Version 1.4.2 -BaseUrl https://ejemplo.com/mi-app
 #>
 [CmdletBinding()]
 param(
@@ -36,7 +43,19 @@ param(
 
     [switch]$Lean,
 
-    [string]$OutDir
+    [string]$OutDir,
+
+    # Manifiesto de autoactualizacion con kind=exe. -Update no es necesario si se pasan
+    # -Version y -BaseUrl, pero deja el comando legible.
+    [switch]$Update,
+
+    [string]$Version,
+
+    [string]$BaseUrl,
+
+    [string]$Notes = '',
+
+    [switch]$Mandatory
 )
 
 Set-StrictMode -Version Latest
@@ -255,4 +274,41 @@ if ($Zip) {
     $zipKb = [math]::Round((Get-Item -LiteralPath $zipPath).Length / 1KB, 1)
     $names = (@(Get-ChildItem -LiteralPath $OutDir | Where-Object { $_.FullName -ne $zipPath } | ForEach-Object { $_.Name }) -join ', ')
     Write-Host "[ship-win7] ZIP: $zipPath ($zipKb KB) [$names]" -ForegroundColor Green
+}
+
+if ($Update -or $Version -or $BaseUrl) {
+    if (-not $Version -or -not $BaseUrl) {
+        throw 'El manifiesto necesita -Version y -BaseUrl juntos.'
+    }
+    if ($Version -notmatch '^[0-9]+\.[0-9]+(\.[0-9]+)?(-[0-9A-Za-z.]+)?$') {
+        throw "Version invalida: '$Version'. Se esperaba 1.4.2 o 1.4.2-rc1."
+    }
+    # El exe versionado se sube tal cual: el manifiesto apunta a esa URL y `Autoupdate` baja
+    # un solo archivo, sin zip. Un hardlink evita duplicar los MB en dist.
+    $versioned = Join-Path $OutDir "$($app.Name)-$Version.exe"
+    if (Test-Path -LiteralPath $versioned) {
+        Remove-Item -LiteralPath $versioned -Force
+    }
+    try {
+        New-Item -ItemType HardLink -Path $versioned -Target $final -ErrorAction Stop | Out-Null
+    }
+    catch {
+        Copy-Item -LiteralPath $final -Destination $versioned -Force
+    }
+    $hash = (Get-FileHash -LiteralPath $final -Algorithm SHA256).Hash.ToLowerInvariant()
+    $sizeBytes = (Get-Item -LiteralPath $final).Length
+    $url = $BaseUrl.TrimEnd('/') + '/' + "$($app.Name)-$Version.exe"
+    $lines = @(
+        "version=$Version"
+        "url=$url"
+        "sha256=$hash"
+        "size=$sizeBytes"
+        'kind=exe'
+        ("notes=" + ($Notes -replace '[\r\n]+', ' '))
+        ("mandatory=" + $(if ($Mandatory) { 'true' } else { 'false' }))
+    )
+    $manifestOut = Join-Path $OutDir 'version.txt'
+    [System.IO.File]::WriteAllText($manifestOut, ($lines -join "`r`n") + "`r`n", [System.Text.UTF8Encoding]::new($false))
+    Write-Host "[ship-win7] Manifiesto: $manifestOut" -ForegroundColor Green
+    Write-Host "[ship-win7] Subir: $(Split-Path -Leaf $versioned) y version.txt a $($BaseUrl.TrimEnd('/'))"
 }

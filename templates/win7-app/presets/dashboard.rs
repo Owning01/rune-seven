@@ -188,6 +188,9 @@ fn view(s: &State, _: &mut Cx<State>) -> El {
 }
 
 fn main() {
+    // Si este proceso es el relanzador de una actualizacion, espera al proceso viejo y
+    // abre la app nueva. Devuelve enseguida en un arranque normal.
+    rune_kit::handle_relaunch();
     App::new(AppSpec::new("Mi App Win7", (820.0, 560.0), State::default, view))
         .window_options(WindowOptions { borderless: true, ..Default::default() })
         .perf_profile(PerfProfile::Balanced)

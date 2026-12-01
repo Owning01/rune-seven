@@ -176,6 +176,9 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
 }
 
 fn main() {
+    // Si este proceso es el relanzador de una actualizacion, espera al proceso viejo y
+    // abre la app nueva. Devuelve enseguida en un arranque normal.
+    rune_kit::handle_relaunch();
     let spec = AppSpec {
         on_key: Some(on_key),
         ..AppSpec::new("Mi App Win7", WINDOW, State::load, view)

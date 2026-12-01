@@ -1285,6 +1285,9 @@ fn escena_cobrar(s: &mut State) {
 }
 
 fn main() {
+    // Si este proceso es el relanzador de una actualizacion, espera al proceso viejo y
+    // abre la app nueva. Devuelve enseguida en un arranque normal.
+    rune_kit::handle_relaunch();
     let spec = AppSpec {
         min_size: Some(MINIMO),
         on_key: Some(tecla),

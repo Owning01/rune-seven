@@ -74,24 +74,102 @@ fn compress(state: &mut [u32; 8], chunk: &[u8]) {
 }
 
 pub(crate) fn sha256(bytes: &[u8]) -> [u8; 32] {
-    let bit_len = (bytes.len() as u64).wrapping_mul(8);
-    let mut msg = Vec::with_capacity(bytes.len() + 72);
-    msg.extend_from_slice(bytes);
-    msg.push(0x80);
-    while msg.len() % 64 != 56 {
-        msg.push(0);
-    }
-    msg.extend_from_slice(&bit_len.to_be_bytes());
+    let mut hasher = Sha256::new();
+    hasher.update(bytes);
+    hasher.finish()
+}
 
-    let mut state = [0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19];
-    for chunk in msg.as_chunks::<64>().0 {
-        compress(&mut state, chunk);
+/// SHA-256 incremental: hashea un archivo por bloques sin cargarlo entero en memoria.
+///
+/// `update` acepta cualquier corte; el estado se guarda entre llamadas. Un exe de 8 MB se
+/// verifica con un buffer de 64 KB y 128 compresiones, sin reservar los 8 MB.
+#[derive(Clone)]
+pub struct Sha256 {
+    state: [u32; 8],
+    buffer: [u8; 64],
+    filled: usize,
+    len: u64,
+}
+
+impl Default for Sha256 {
+    fn default() -> Self {
+        Self::new()
     }
-    let mut out = [0u8; 32];
-    for (i, word) in state.iter().enumerate() {
-        out[i * 4..i * 4 + 4].copy_from_slice(&word.to_be_bytes());
+}
+
+impl Sha256 {
+    /// Estado inicial del SHA-256 (constantes de la FIPS 180-4).
+    pub fn new() -> Sha256 {
+        Sha256 {
+            state: [0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19],
+            buffer: [0; 64],
+            filled: 0,
+            len: 0,
+        }
     }
-    out
+
+    /// Agrega bytes al hash. Se puede llamar las veces que haga falta.
+    pub fn update(&mut self, mut bytes: &[u8]) {
+        self.len = self.len.wrapping_add(bytes.len() as u64);
+        if self.filled > 0 {
+            let take = (64 - self.filled).min(bytes.len());
+            self.buffer[self.filled..self.filled + take].copy_from_slice(&bytes[..take]);
+            self.filled += take;
+            bytes = &bytes[take..];
+            if self.filled == 64 {
+                compress(&mut self.state, &self.buffer);
+                self.filled = 0;
+            }
+        }
+        let (chunks, rest) = bytes.as_chunks::<64>();
+        for chunk in chunks {
+            compress(&mut self.state, chunk);
+        }
+        if !rest.is_empty() {
+            self.buffer[..rest.len()].copy_from_slice(rest);
+            self.filled = rest.len();
+        }
+    }
+
+    /// Cierra el hash y devuelve los 32 bytes.
+    pub fn finish(mut self) -> [u8; 32] {
+        let bit_len = self.len.wrapping_mul(8);
+        self.buffer[self.filled] = 0x80;
+        self.filled += 1;
+        if self.filled > 56 {
+            self.buffer[self.filled..].fill(0);
+            compress(&mut self.state, &self.buffer);
+            self.filled = 0;
+        }
+        self.buffer[self.filled..56].fill(0);
+        self.buffer[56..64].copy_from_slice(&bit_len.to_be_bytes());
+        compress(&mut self.state, &self.buffer);
+        let mut out = [0u8; 32];
+        for (i, word) in self.state.iter().enumerate() {
+            out[i * 4..i * 4 + 4].copy_from_slice(&word.to_be_bytes());
+        }
+        out
+    }
+
+    /// Cierra el hash en hexadecimal minusculo.
+    pub fn finish_hex(self) -> String {
+        hex(&self.finish())
+    }
+}
+
+/// SHA-256 de un archivo, leido por bloques de 64 KB. Devuelve el hexadecimal minusculo.
+pub fn sha256_file(path: impl AsRef<std::path::Path>) -> std::io::Result<String> {
+    use std::io::Read;
+    let mut file = std::fs::File::open(path)?;
+    let mut hasher = Sha256::new();
+    let mut buffer = vec![0u8; 64 * 1024];
+    loop {
+        let read = file.read(&mut buffer)?;
+        if read == 0 {
+            return Ok(hasher.finish_hex());
+        }
+        hasher.update(&buffer[..read]);
+    }
 }
 
 /// SHA-256 en hexadecimal minusculo. Sin dependencias.
@@ -334,6 +412,31 @@ mod tests {
         assert_eq!(check(&license, "0000", "secreto", 1_900_000_000), Err(LicenseError::BadSignature));
     }
 
+    #[test]
+    fn sha256_incremental_da_lo_mismo_que_de_una_vez() {
+        let data: Vec<u8> = (0..300u32).map(|i| (i * 7 + 3) as u8).collect();
+        for len in [0usize, 1, 55, 56, 57, 63, 64, 65, 119, 120, 128, 300] {
+            let want = sha256_hex(&data[..len]);
+            for cut in [1usize, 7, 64, 65, 100] {
+                let mut hasher = Sha256::new();
+                for piece in data[..len].chunks(cut.max(1)) {
+                    hasher.update(piece);
+                }
+                assert_eq!(hasher.finish_hex(), want, "len {len} con cortes de {cut}");
+            }
+        }
+    }
+
+    #[test]
+    fn sha256_file_lee_por_bloques_y_borra_su_temporal() {
+        let mut path = std::env::temp_dir();
+        path.push(format!("rune-sha256-{}.bin", std::process::id()));
+        let data: Vec<u8> = (0..200_000u32).map(|i| (i % 251) as u8).collect();
+        std::fs::write(&path, &data).unwrap();
+        let got = sha256_file(&path).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(got, sha256_hex(&data));
+    }
     #[test]
     fn check_rechaza_otra_maquina() {
         let license = licencia(2_000_000_000, "otra-maquina".to_owned());

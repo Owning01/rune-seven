@@ -18,13 +18,13 @@ path de Cargo y el target-dir apuntando a este repositorio.
   workshop   órdenes de reparación de un taller: ciclo de estados y KPIs.
   billing    facturación simple: comprobantes, emisión, cobro y totales en centavos.
   agenda     contactos y llamados: lista, detalle y Llamar hoy.
-
+    blueprint  app declarativa: entidades, campos y pantallas en src/app.rs; el motor arma el resto.
 -Lean deja las fuentes del sistema (Segoe UI/Tahoma) en vez de las embebidas: el exe
 pesa mas de 1 MB menos.
 -Accent elige el Win7Accent del kit (7 esquemas) y el color del icono incrustado.
 -Style modern|win7 elige el look del kit: modern (default, estetica 2026) o win7 (fidelidad Windows 7).
 
-Los once presets compilan y pasan cargo test tal como se generan.
+Los doce presets compilan y pasan cargo test tal como se generan.
 
 .EXAMPLE
 .\scripts\new-win7-app.ps1 -Name mi-app-win7
@@ -34,6 +34,7 @@ Los once presets compilan y pasan cargo test tal como se generan.
 .\scripts\new-win7-app.ps1 -Name clientes -Preset crm -Accent emerald
 .\scripts\new-win7-app.ps1 -Name salon -Preset restaurant -Accent amber
 .\scripts\new-win7-app.ps1 -Name clasica -Preset starter -Style win7
+.\scripts\new-win7-app.ps1 -Name facturas -Preset blueprint -Accent emerald
 #>
 [CmdletBinding()]
 param(
@@ -41,7 +42,7 @@ param(
     [ValidatePattern('^[A-Za-z0-9][A-Za-z0-9_-]*$')]
     [string]$Name,
 
-    [ValidateSet('starter', 'dashboard', 'crud', 'settings', 'crm', 'restaurant', 'inventory', 'appointments', 'workshop', 'billing', 'agenda')]
+    [ValidateSet('starter', 'dashboard', 'crud', 'settings', 'crm', 'restaurant', 'inventory', 'appointments', 'workshop', 'billing', 'agenda', 'blueprint')]
     [string]$Preset = 'starter',
 
     [switch]$Lean,
@@ -114,7 +115,18 @@ foreach ($entry in (Get-ChildItem -Force -LiteralPath $Template)) {
 }
 
 # Cada preset es un main.rs completo y verificado. Reemplaza el de la plantilla.
-if ($Preset -ne 'starter') {
+# `blueprint` trae ademas el app.rs: el preset son dos archivos.
+if ($Preset -eq 'blueprint') {
+    $folder = Join-Path $Template 'presets\blueprint'
+    foreach ($part in @('main.rs', 'app.rs')) {
+        $source = Join-Path $folder $part
+        if (-not (Test-Path -LiteralPath $source)) {
+            throw "No se encontro $part del preset 'blueprint' en $folder"
+        }
+        Copy-Item -LiteralPath $source -Destination (Join-Path $Dest "src\$part") -Force
+    }
+}
+elseif ($Preset -ne 'starter') {
     $presetSource = Join-Path $Template (Join-Path 'presets' "$Preset.rs")
     if (-not (Test-Path -LiteralPath $presetSource)) {
         throw "No se encontro la fuente del preset '$Preset' en $presetSource"
@@ -155,22 +167,35 @@ foreach ($file in (Get-ChildItem -Recurse -File -LiteralPath $Dest)) {
 }
 
 # Acento: main.rs elige el enum Win7Accent; build.rs, el RGB del icono.
+# En el preset declarativo el acento vive en app.rs y el estilo en la llamada a `style`.
 $rgb = $Accents[$Accent]
 $accentEnum = [System.Globalization.CultureInfo]::InvariantCulture.TextInfo.ToTitleCase($Accent)
-$mainPath = Join-Path $Dest 'src\main.rs'
+if ($Preset -eq 'blueprint') {
+    $mainPath = Join-Path $Dest 'src\app.rs'
+}
+else {
+    $mainPath = Join-Path $Dest 'src\main.rs'
+}
 $mainText = [System.IO.File]::ReadAllText($mainPath, [System.Text.Encoding]::UTF8)
 if ($mainText -notmatch 'const ACCENT: Win7Accent') {
     throw "El preset '$Preset' no expone const ACCENT: Win7Accent; revisa templates/win7-app/presets/$Preset.rs."
 }
 $mainText = [regex]::Replace($mainText, '(?m)^const ACCENT: Win7Accent = [^;]+;.*$', "const ACCENT: Win7Accent = Win7Accent::$accentEnum;")
 
-# Estilo: los presets nacen modernos. -Style win7 reescribe solo la llamada al
-# constructor del kit. El ancla ^ (linea completa) evita tocar comentarios ni el enum.
-$fromKit = if ($Style -eq 'modern') { 'Kit::win7_with_accent' } else { 'Kit::modern_with_accent' }
-$toKit = if ($Style -eq 'modern') { 'Kit::modern_with_accent' } else { 'Kit::win7_with_accent' }
-$kitPattern = '(?m)^(\s*)' + [regex]::Escape($fromKit) + '\('
-$kitReplacement = '${1}' + $toKit + '('
-$mainText = [regex]::Replace($mainText, $kitPattern, $kitReplacement)
+# Estilo: los presets nacen modernos. -Style win7 reescribe solo la linea del kit.
+# El ancla ^ (linea completa) evita tocar comentarios ni el enum.
+if ($Preset -eq 'blueprint') {
+    $fromStyle = if ($Style -eq 'modern') { 'BlueprintStyle::Win7' } else { 'BlueprintStyle::Modern' }
+    $toStyle = if ($Style -eq 'modern') { 'BlueprintStyle::Modern' } else { 'BlueprintStyle::Win7' }
+    $mainText = [regex]::Replace($mainText, '(?m)^(\s*\.style\()' + [regex]::Escape($fromStyle) + '\)', '${1}' + $toStyle + ')')
+}
+else {
+    $fromKit = if ($Style -eq 'modern') { 'Kit::win7_with_accent' } else { 'Kit::modern_with_accent' }
+    $toKit = if ($Style -eq 'modern') { 'Kit::modern_with_accent' } else { 'Kit::win7_with_accent' }
+    $kitPattern = '(?m)^(\s*)' + [regex]::Escape($fromKit) + '\('
+    $kitReplacement = '${1}' + $toKit + '('
+    $mainText = [regex]::Replace($mainText, $kitPattern, $kitReplacement)
+}
 [System.IO.File]::WriteAllText($mainPath, $mainText, $utf8)
 
 $buildPath = Join-Path $Dest 'build.rs'

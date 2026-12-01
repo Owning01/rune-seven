@@ -1,0 +1,295 @@
+//! Lo que el motor declarativo promete: declaracion valida, pantalla armada, datos en disco.
+
+use std::path::PathBuf;
+
+use super::*;
+use crate::{ChartSpec, Entity, EntityField, Metric, Screen};
+
+fn texts<'a>(els: &'a [rune::ElementInfo]) -> Vec<&'a str> {
+    els.iter().filter_map(|e| e.text.as_deref()).collect()
+}
+
+fn texts_count(els: &[rune::ElementInfo], needle: &str) -> bool {
+    texts(els).iter().any(|t| *t == needle)
+}
+
+fn temp_dir(tag: &str) -> PathBuf {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let n = NEXT.fetch_add(1, Ordering::Relaxed);
+    let dir = std::env::temp_dir().join(format!("rune-bp-{tag}-{}-{n}", std::process::id()));
+    drop(std::fs::remove_dir_all(&dir));
+    std::fs::create_dir_all(&dir).expect("carpeta temporal");
+    dir
+}
+
+fn demo() -> &'static Blueprint {
+    Box::leak(Box::new(
+        Blueprint::new("Demostración", (1100.0, 700.0))
+            .app_key("demo-bp")
+            .entity(
+                Entity::new("clientes", "Clientes", "Cliente")
+                    .field(EntityField::text("nombre", "Nombre").required())
+                    .field(EntityField::money("saldo", "Saldo"))
+                    .field(EntityField::date("alta", "Alta"))
+                    .order_by("nombre")
+                    .sample(&[
+                        &["Ana", "12.500,50", "2026-01-15"],
+                        &["Beto", "900,00", "2026-02-02"],
+                    ]),
+            )
+            .entity(
+                Entity::new("facturas", "Facturas", "Factura")
+                    .field(EntityField::text("numero", "Número").required().unique())
+                    .field(EntityField::text("cliente", "Cliente").required())
+                    .field(EntityField::money("total", "Total"))
+                    .field(EntityField::date("fecha", "Fecha"))
+                    .page_size(2),
+            )
+            .screen(Screen::list("clientes"))
+            .screen(Screen::list("facturas"))
+            .screen(
+                Screen::dashboard("resumen", "Resumen")
+                    .metric("Saldo total", Metric::sum("clientes", "saldo"))
+                    .metric("Clientes", Metric::count("clientes"))
+                    .chart(ChartSpec::bars("facturas", "total", "fecha")),
+            )
+            .screen(Screen::settings("Ajustes")),
+    ))
+}
+
+fn state_in(dir: &PathBuf) -> AppState {
+    AppState::open(demo(), Some(dir.clone()))
+}
+
+#[test]
+fn el_blueprint_de_ejemplo_no_tiene_problemas() {
+    let problems = demo().check();
+    assert!(problems.is_empty(), "una app bien declarada no tiene problemas: {problems:?}");
+}
+
+#[test]
+fn check_nombra_la_pantalla_y_el_campo_que_no_existen() {
+    let broken = Box::leak(Box::new(
+        Blueprint::new("Rota", (900.0, 600.0))
+            .entity(Entity::new("clientes", "Clientes", "Cliente").field(EntityField::text("nombre", "Nombre")))
+            .screen(Screen::list("proveedores"))
+            .screen(
+                Screen::dashboard("resumen", "Resumen")
+                    .metric("Total", Metric::sum("clientes", "saldo"))
+                    .metric("Cuenta", Metric::count("fantasma")),
+            ),
+    ));
+    let problems = broken.check();
+    assert!(
+        problems.iter().any(|p| p.contains("proveedores")),
+        "el error dice que pantalla: {problems:?}"
+    );
+    assert!(
+        problems.iter().any(|p| p.contains("saldo")),
+        "el error dice que campo: {problems:?}"
+    );
+    assert!(problems.iter().any(|p| p.contains("fantasma")), "{problems:?}");
+}
+
+#[test]
+fn la_primera_pantalla_arma_barra_tabla_y_estado() {
+    use rune::{Env, Runtime};
+
+    let dir = temp_dir("render");
+    let state = state_in(&dir);
+    let mut rt = Runtime::new(state, super::view, (1100.0, 700.0), Env::new(false, 1.0));
+    rt.frame(0.0);
+    let els = rt.elements();
+    let at = |key: &str| els.iter().find(|e| e.key.as_deref() == Some(key));
+    for key in ["kit-root", "bp-root", "bp-bar", "bp-table", "bp-search", "bp-new", "bp-export", "bp-status"] {
+        assert!(at(key).is_some(), "falta {key}");
+    }
+    assert_eq!(at("bp-status").map(|e| e.role), Some("status"));
+    let labels: Vec<&str> = els.iter().filter_map(|e| e.label.as_deref()).collect();
+    assert!(labels.iter().any(|l| l.contains("Clientes")), "la pantalla aparece en la barra lateral: {labels:?}");
+    assert!(texts_count(&els, "2 clientes"), "el conteo dice cuántas filas hay: {:?}", texts(&els));
+    drop(std::fs::remove_dir_all(&dir));
+}
+
+#[test]
+fn alta_guarda_en_disco_y_sobrevive_al_reinicio() {
+    let dir = temp_dir("commit");
+    {
+        let mut state = state_in(&dir);
+        state.start_new(0);
+        {
+            let form = state.form.as_mut().expect("formulario abierto");
+            form.cells[0] = "Carla".to_owned();
+            form.cells[1] = "3.400,10".to_owned();
+            form.cells[2] = "2026-03-04".to_owned();
+        }
+        assert!(state.commit_form(), "la fila es válida");
+        assert_eq!(state.tables[0].rows.len(), 3);
+    }
+    let state = state_in(&dir);
+    let row = state.tables[0].rows.last().expect("la fila quedó guardada");
+    assert_eq!(row[0], "Carla");
+    assert_eq!(row[1], "3.400,10", "el importe se guarda con dos decimales");
+    assert_eq!(row[2], "2026-03-04");
+    drop(std::fs::remove_dir_all(&dir));
+}
+
+#[test]
+fn un_campo_obligatorio_vacio_no_guarda_ni_pierde_lo_escrito() {
+    let dir = temp_dir("required");
+    let mut state = state_in(&dir);
+    state.start_new(0);
+    {
+        let form = state.form.as_mut().expect("formulario abierto");
+        form.cells[1] = "100".to_owned();
+    }
+    assert!(!state.commit_form());
+    let form = state.form.as_ref().expect("el formulario sigue abierto");
+    assert!(form.errors[0].as_deref().unwrap_or("").contains("obligatorio"), "{:?}", form.errors);
+    assert_eq!(form.cells[1], "100", "lo escrito no se pierde");
+    assert_eq!(state.tables[0].rows.len(), 2);
+    drop(std::fs::remove_dir_all(&dir));
+}
+
+#[test]
+fn editar_reemplaza_la_fila_y_borrar_la_saca_del_archivo() {
+    let dir = temp_dir("edit");
+    {
+        let mut state = state_in(&dir);
+        state.start_edit(0, 0);
+        {
+            let form = state.form.as_mut().expect("formulario abierto");
+            form.cells[0] = "Ana María".to_owned();
+        }
+        assert!(state.commit_form());
+        assert_eq!(state.tables[0].rows[0][0], "Ana María");
+        state.delete_row(0, 1);
+        assert_eq!(state.tables[0].rows.len(), 1);
+    }
+    let state = state_in(&dir);
+    assert_eq!(state.tables[0].rows.len(), 1, "el borrado llegó al disco");
+    assert_eq!(state.tables[0].rows[0][0], "Ana María");
+    drop(std::fs::remove_dir_all(&dir));
+}
+
+#[test]
+fn un_valor_repetido_no_entra_en_un_campo_unico() {
+    let dir = temp_dir("unique");
+    let mut state = state_in(&dir);
+    for numero in ["A-1", "A-1"] {
+        state.start_new(1);
+        {
+            let form = state.form.as_mut().expect("formulario abierto");
+            form.cells[0] = numero.to_owned();
+            form.cells[1] = "Ana".to_owned();
+        }
+        drop(state.commit_form());
+    }
+    assert_eq!(state.tables[1].rows.len(), 1, "el segundo A-1 se rechaza");
+    let message = state.form.as_ref().and_then(|f| f.errors[0].clone()).unwrap_or_default();
+    assert!(message.contains("ya existe"), "{message}");
+    drop(std::fs::remove_dir_all(&dir));
+}
+
+#[test]
+fn el_buscador_ignora_acentos_y_mayusculas() {
+    let dir = temp_dir("search");
+    let mut state = state_in(&dir);
+    state.tables[0].rows.push(vec!["Ñandú".to_owned(), "100".to_owned(), "2026-05-01".to_owned()]);
+    state.tables[0].search = rune::TextEdit::new("nandu");
+    state.refresh(0);
+    assert_eq!(state.tables[0].visible.len(), 1, "sin acentos encuentra igual");
+    assert_eq!(state.tables[0].rows[state.tables[0].visible[0]][0], "Ñandú");
+    drop(std::fs::remove_dir_all(&dir));
+}
+
+#[test]
+fn ordenar_por_saldo_compara_importes_y_no_texto() {
+    let dir = temp_dir("sort");
+    let mut state = state_in(&dir);
+    state.tables[0].rows = vec![
+        vec!["Ana".to_owned(), "90000".to_owned(), "2026-01-01".to_owned()],
+        vec!["Beto".to_owned(), "1250050".to_owned(), "2026-01-02".to_owned()],
+    ];
+    state.tables[0].sort = Some((1, crate::SortDir::Ascending));
+    state.refresh(0);
+    let first = state.tables[0].rows[state.tables[0].visible[0]][0].clone();
+    assert_eq!(first, "Ana", "900 es menos que 12.500,50 aunque el texto empiece con 9");
+    drop(std::fs::remove_dir_all(&dir));
+}
+
+#[test]
+fn la_pagina_cuenta_filas_y_no_pasa_del_final() {
+    let dir = temp_dir("pages");
+    let mut state = state_in(&dir);
+    state.tables[1].rows = (0..5)
+        .map(|i| vec![format!("F-{i}"), "Ana".to_owned(), "100".to_owned(), "2026-02-01".to_owned()])
+        .collect();
+    state.refresh(1);
+    state.page = 1;
+    assert_eq!(state.page_summary(1), "1–2 de 5 · página 1 de 3");
+    assert_eq!(state.page_start(), 0);
+    assert_eq!(state.visible_page_len(), 2);
+    state.tables[1].page = 2;
+    assert!(!state.has_next_page(1));
+    assert_eq!(state.visible_page_len(), 1);
+    drop(std::fs::remove_dir_all(&dir));
+}
+
+#[test]
+fn escribir_en_el_formulario_y_guardar_agrega_la_fila() {
+    use rune::{Env, Key, KeyEvent, Mods, Runtime};
+
+    let dir = temp_dir("typing");
+    let mut state = state_in(&dir);
+    state.start_new(0);
+    let mut rt = Runtime::new(state, super::view, (1100.0, 700.0), Env::new(false, 1.0));
+    rt.frame(0.0);
+
+    tap(&mut rt, "bp-input-nombre");
+    for c in "Carla".chars() {
+        rt.key(KeyEvent { key: Key::Text(c.to_string()), mods: Mods::default() });
+        rt.frame(0.0);
+    }
+    // Lo escrito llega al estado antes de guardar: el formulario y la fila no se desincronizan.
+    assert_eq!(rt.state.edits[0].text, "Carla");
+    assert_eq!(rt.state.form.as_ref().map(|f| f.cells[0].clone()).unwrap_or_default(), "Carla");
+
+    tap(&mut rt, "bp-form-save");
+    assert!(rt.state.form.is_none(), "el diálogo se cierra al guardar");
+    assert_eq!(rt.state.tables[0].rows.last().map(|r| r[0].clone()).unwrap_or_default(), "Carla");
+    drop(rt);
+    drop(std::fs::remove_dir_all(&dir));
+}
+
+fn tap(rt: &mut rune::Runtime<AppState>, key: &str) {
+    let [x, y, w, h] = rt
+        .presented(key)
+        .unwrap_or_else(|| panic!("sin elemento {key}"))
+        .0;
+    let (cx, cy) = (x + w / 2.0, y + h / 2.0);
+    rt.pointer_move(cx, cy);
+    rt.pointer_down(cx, cy);
+    rt.pointer_up(cx, cy);
+    for _ in 0..12 {
+        rt.frame(1.0 / 60.0);
+    }
+}
+
+#[test]
+fn el_dashboard_suma_los_importes_de_la_tabla() {
+    use rune::{Env, Runtime};
+
+    let dir = temp_dir("dash");
+    let mut state = state_in(&dir);
+    state.page = 2;
+    let mut rt = Runtime::new(state, super::view, (1100.0, 700.0), Env::new(false, 1.0));
+    rt.frame(0.0);
+    let els = rt.elements();
+    let texts: Vec<&str> = els.iter().filter_map(|e| e.text.as_deref()).collect();
+    assert!(texts.contains(&"13.400,50"), "12.500,50 + 900,00: {texts:?}");
+    assert!(texts.iter().any(|t| t == &"Clientes"), "la métrica de conteo aparece");
+    rt.state.page = 0;
+    drop(std::fs::remove_dir_all(&dir));
+}

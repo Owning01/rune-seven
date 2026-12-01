@@ -14,7 +14,7 @@ No mide rendimiento: eso es win7-bench.ps1 y necesita el arbol quieto.
 Agrega los golden tests de scripts/golden.ps1.
 
 .PARAMETER Full
-Agrega la generacion y los tests de los once presets. Es lento.
+Agrega la generacion y los tests de los doce presets. Es lento.
 
 .PARAMETER Filter
 Corre solo los gates cuyo nombre contiene el texto (por ejemplo -Filter kit).
@@ -87,7 +87,7 @@ if ($Visual -and (-not $Filter -or 'golden' -match [regex]::Escape($Filter))) {
 
 if ($Full -and (-not $Filter -or 'preset' -match [regex]::Escape($Filter))) {
     Write-Host '--- presets ---'
-    $presets = @('starter', 'dashboard', 'crud', 'settings', 'crm', 'restaurant', 'inventory', 'appointments', 'workshop', 'billing', 'agenda')
+    $presets = @('starter', 'dashboard', 'crud', 'settings', 'crm', 'restaurant', 'inventory', 'appointments', 'workshop', 'billing', 'agenda', 'blueprint')
     foreach ($p in $presets) {
         $dest = Join-Path ([System.IO.Path]::GetTempPath()) ("rune-test-" + $p)
         if (Test-Path $dest) { Remove-Item -Recurse -Force $dest -ErrorAction SilentlyContinue }

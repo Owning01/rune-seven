@@ -36,11 +36,11 @@ La regla es simple: **`win7-fast` para trabajar, `release` para entregar**. `dev
 
 ## Presets
 
-`-Preset` elige el `main.rs` inicial. Los seis salen con el kit moderno (estética 2026), compilan y pasan `cargo test` tal como se generan. Con `-Style win7` cualquiera arranca con el look clásico.
+`-Preset` elige el `main.rs` inicial. Salen con el kit moderno (estética 2026), compilan y pasan `cargo test` tal como se generan. Con `-Style win7` cualquiera arranca con el look clásico.
 
 | Preset | Contenido | Tests |
 | :--- | :--- | :--- |
-| `starter` (default) | Barra Win7, dos `StatCard`, contador, filtro, lista con `Checkbox`, tema y `StatusBar`, con atajos de teclado. | 4 |
+| `blueprint` | App declarativa: `src/app.rs` con entidades, campos y pantallas, y un `main.rs` de cuatro líneas. Trae tabla, alta/edición/baja, búsqueda, orden, paginación, KPIs, ajustes, persistencia atómica y exportación. Ver [App declarativa](docs/manual/index.html#blueprint). | 0 |`r`n| `starter` (default) | Barra Win7, dos `StatCard`, contador, filtro, lista con `Checkbox`, tema y `StatusBar`, con atajos de teclado. | 4 |
 | `dashboard` | `WindowTitlebar`, 3 `StatCard`, `Table` ordenable, filtro `SegmentedControl` y `StatusBar`. | 2 |
 | `crud` | `TextInput` de búsqueda, alta, baja y completado sobre una lista, con `StatusBar`. | 2 |
 | `settings` | Panel de configuración: sidebar de categorías, `Switch`, `RadioGroup`, tema claro/oscuro y `StatusBar`. | 4 |
@@ -54,6 +54,7 @@ La regla es simple: **`win7-fast` para trabajar, `release` para entregar**. `dev
 .\scripts\new-win7-app.ps1 -Name clientes -Preset crm -Accent emerald
 .\scripts\new-win7-app.ps1 -Name salon -Preset restaurant -Accent amber
 .\scripts\new-win7-app.ps1 -Name clasica -Preset dashboard -Style win7
+.\scripts\new-win7-app.ps1 -Name facturas -Preset blueprint -Accent emerald
 ```
 
 - `-Lean` deja `default = []` en `Cargo.toml`: usa Segoe UI/Tahoma del sistema y el exe pesa 1,09 MB menos.
@@ -72,7 +73,8 @@ El acento funciona igual en los dos estilos: `-Accent` reescribe el enum `Win7Ac
 
 ```powershell
 .\scripts\new-win7-app.ps1 -Name moderna -Preset dashboard                 # modern, default
-.\scripts\new-win7-app.ps1 -Name clasica -Preset dashboard -Style win7      # Windows 7 clásico
+.\scripts\new-win7-app.ps1 -Name clasica -Preset dashboard -Style win7
+.\scripts\new-win7-app.ps1 -Name facturas -Preset blueprint -Accent emerald  # declarativa
 ```
 
 ## Tamaño y consumo

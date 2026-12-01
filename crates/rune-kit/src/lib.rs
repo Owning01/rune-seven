@@ -369,6 +369,8 @@ pub use single_instance::*;
 pub use store::*;
 pub use wizard::*;
 
+pub mod blueprint;
+
 mod auth;
 mod crud;
 mod csv;
@@ -376,6 +378,7 @@ mod csv;
 pub use auth::*;
 pub use crud::*;
 pub use csv::*;
+pub use blueprint::{Blueprint, BlueprintStyle, ChartSpec, CustomScreen, DashboardScreen, Entity, EntityField, FieldType, ListScreen, Metric, Screen, SettingsScreen};
 
 mod update;
 

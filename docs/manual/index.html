@@ -83,6 +83,7 @@ a:focus-visible,button:focus-visible,input:focus-visible{outline:2px solid var(-
 <li data-t="plataforma"><a href="#plataforma">Plataforma</a></li>
 <li data-t="datos y distribución"><a href="#datos">Datos y distribución</a></li>
 <li data-t="presets"><a href="#presets">Presets</a></li>
+<li data-t="app declarativa blueprint"><a href="#blueprint">App declarativa</a></li>
 <li data-t="recetas"><a href="#recetas">Recetas</a></li>
 <li data-t="para agentes"><a href="#agentes">Para agentes</a></li>
 <li data-t="changelog"><a href="#changelog">Changelog</a></li>
@@ -918,6 +919,7 @@ let _drawer = CashDrawer::open();</code></pre>
 <tr><td><code>dashboard</code></td><td><code>WindowTitlebar</code>, 3 <code>StatCard</code>, <code>Table</code> ordenable, filtro <code>SegmentedControl</code> y <code>StatusBar</code>.</td><td>2</td></tr>
 <tr><td><code>crud</code></td><td><code>TextInput</code> de búsqueda, alta, baja y completado sobre una lista, con <code>StatusBar</code>.</td><td>2</td></tr>
 <tr><td><code>settings</code></td><td>Sidebar de categorías, <code>Switch</code>, <code>RadioGroup</code>, tema claro/oscuro y <code>StatusBar</code>.</td><td>4</td></tr>
+  <tr><td><code>blueprint</code></td><td>App declarativa: <code>app.rs</code> con entidades, campos y pantallas, y el <code>main.rs</code> de cuatro líneas. Trae tabla, ABM, búsqueda, orden, paginación, KPIs, ajustes, persistencia y exportación. Ver <a href="#blueprint">App declarativa</a>.</td><td>0</td></tr>
 <tr><td><code>crm</code></td><td>Contactos con embudo de 5 etapas, 3 KPIs, búsqueda sin acentos, <code>Table</code> ordenable, detalle con notas, persistencia y atajos. Entra en 800×600.</td><td>9</td></tr>
 <tr><td><code>restaurant</code></td><td>12 mesas en grilla 4×3, pedido por mesa, cocina y caja, persistencia y atajos <code>1</code>..<code>9</code>/<code>Enter</code>/<code>Supr</code>/<code>F2</code>. Entra en 800×600.</td><td>9</td></tr>
 </tbody></table></div>
@@ -926,8 +928,119 @@ let _drawer = CashDrawer::open();</code></pre>
 .\scripts\new-win7-app.ps1 -Name gestion -Preset crud -Lean -Dest $env:TEMP\gestion-win7
 .\scripts\new-win7-app.ps1 -Name clientes -Preset crm -Accent emerald
 .\scripts\new-win7-app.ps1 -Name salon -Preset restaurant -Accent amber
-.\scripts\new-win7-app.ps1 -Name clasica -Preset dashboard -Style win7</code></pre></figure>
+.\scripts\new-win7-app.ps1 -Name clasica -Preset dashboard -Style win7
+.\scripts\new-win7-app.ps1 -Name facturas -Preset blueprint -Accent emerald</code></pre></figure>
 </section>
+  <section id="blueprint">
+  <h2>App declarativa</h2>
+  <p>Una app de gestión entera cabe en una función que devuelve un <code>Blueprint</code>. No hay <code>view</code>, ni handlers, ni persistencia: el motor arma la barra lateral, la tabla con búsqueda y orden, el alta/edición/baja con validación, los indicadores, los ajustes, la licencia y la actualización.</p>
+  <figure class="code"><figcaption>templates/win7-app/presets/blueprint · main.rs (no se toca)</figcaption><pre><code>mod app;
+
+fn main() {
+    rune_kit::handle_relaunch();
+    rune_kit::blueprint::run(app::app());
+}</code></pre></figure>
+  <figure class="code"><figcaption>src/app.rs · todo lo que se escribe a mano</figcaption><pre><code>use rune_kit::{Blueprint, BlueprintStyle, ChartSpec, Entity, EntityField, Metric, Screen, Win7Accent};
+
+const ACCENT: Win7Accent = Win7Accent::Cobalt;
+
+pub fn app() -&gt; Blueprint {
+    Blueprint::new("Facturación", (1160.0, 740.0))
+        .app_key("facturacion")
+        .style(BlueprintStyle::Modern)
+        .accent(ACCENT)
+        .entity(
+            Entity::new("clientes", "Clientes", "Cliente")
+                .field(EntityField::text("nombre", "Nombre").required().width(0.34))
+                .field(EntityField::text("cuit", "CUIT").hint("11 dígitos, sin guiones"))
+                .field(EntityField::money("saldo", "Saldo"))
+                .field(EntityField::date("alta", "Alta"))
+                .order_by("nombre")
+                .sample(&amp;[&amp;["Panadería La Espiga", "30-71234567-9", "12.500,00", "2025-03-14"]]),
+        )
+        .entity(
+            Entity::new("facturas", "Facturas", "Factura")
+                .field(EntityField::text("numero", "Número").required().unique())
+                .field(EntityField::money("total", "Total"))
+                .field(EntityField::date("fecha", "Fecha"))
+                .field(EntityField::choice("estado", "Estado", &amp;["Emitida", "Cobrada", "Anulada"]))
+                .order_by("fecha")
+                .feminine(),
+        )
+        .screen(Screen::list("facturas"))
+        .screen(Screen::list("clientes"))
+        .screen(
+            Screen::dashboard("resumen", "Resumen")
+                .metric("Facturado", Metric::sum("facturas", "total"))
+                .metric("Facturas", Metric::count("facturas"))
+                .chart(ChartSpec::bars("facturas", "total", "fecha")),
+        )
+        .screen(Screen::settings("Ajustes"))
+}</code></pre></figure>
+  <p>Son 40 líneas por app, contra 200 a 350 escritas a mano. Lo que no se escribe no se rompe: sin estado, sin handlers y sin <code>if</code>, el agente no puede desincronizar la vista con los datos.</p>
+
+  <h3>Campos</h3>
+  <div class="tscroll"><table><thead><tr><th>Constructor</th><th>Qué guarda</th><th>Cómo se ve y se ordena</th></tr></thead><tbody>
+  <tr><td><code>EntityField::text(key, label)</code></td><td>Texto libre.</td><td>Como se escribió.</td></tr>
+  <tr><td><code>EntityField::number(key, label)</code></td><td>Entero o decimal, sin separador de miles.</td><td>A la derecha, en mono; ordena por valor.</td></tr>
+  <tr><td><code>EntityField::money(key, label)</code></td><td><code>1.234,56</code>, siempre con dos decimales.</td><td>A la derecha, en mono; suma y ordena por centavos.</td></tr>
+  <tr><td><code>EntityField::date(key, label)</code></td><td><code>AAAA-MM-DD</code>; rechaza el 30 de febrero.</td><td>En gris; el alta arranca con la fecha de hoy.</td></tr>
+  <tr><td><code>EntityField::boolean(key, label)</code></td><td><code>true</code> / <code>false</code>.</td><td>Un <code>Checkbox</code> en el formulario, Sí/No en la tabla.</td></tr>
+  <tr><td><code>EntityField::choice(key, label, &amp;[..])</code></td><td>Una de las opciones declaradas; otra entrada no entra.</td><td>Un <code>Select</code> con marco, como los demás campos.</td></tr>
+  </tbody></table></div>
+  <div class="tscroll"><table><thead><tr><th>Método</th><th>Qué hace</th></tr></thead><tbody>
+  <tr><td><code>.required()</code></td><td>No se puede guardar vacío. El diálogo dice "obligatorio".</td></tr>
+  <tr><td><code>.unique()</code></td><td>No se repite en otra fila; al editar no se compara contra sí misma.</td></tr>
+  <tr><td><code>.hint("...")</code></td><td>Ayuda debajo del campo y texto gris dentro del input.</td></tr>
+  <tr><td><code>.width(0.34)</code></td><td>Proporción del ancho de la columna; sin esto, el texto reparte el sobrante.</td></tr>
+  <tr><td><code>.default("...")</code></td><td>Valor con el que arranca el formulario de alta.</td></tr>
+  <tr><td><code>.rule(Rule::max_len(20, "Hasta 20 caracteres"))</code></td><td>Una regla más de <code>validation::Rule</code>.</td></tr>
+  </tbody></table></div>
+
+  <h3>Entidades</h3>
+  <div class="tscroll"><table><thead><tr><th>Método</th><th>Qué hace</th></tr></thead><tbody>
+  <tr><td><code>Entity::new("facturas", "Facturas", "Factura")</code></td><td>Clave estable (nombre del archivo y referencia), título en la barra y singular para los botones.</td></tr>
+  <tr><td><code>.order_by("fecha")</code></td><td>Cómo arranca ordenada la tabla; después el usuario hace clic en cualquier encabezado.</td></tr>
+  <tr><td><code>.page_size(50)</code></td><td>Filas por página; 0 muestra todas.</td></tr>
+  <tr><td><code>.sample(&amp;[&amp;[..]])</code></td><td>Filas de ejemplo: se guardan la primera vez, cuando todavía no hay archivo. <code>.seed(false)</code> en el blueprint las apaga.</td></tr>
+  <tr><td><code>.feminine()</code></td><td>"Nueva factura" y "Factura agregada" en vez de "Nuevo factura".</td></tr>
+  </tbody></table></div>
+
+  <h3>Pantallas</h3>
+  <div class="tscroll"><table><thead><tr><th>Pantalla</th><th>Qué trae</th></tr></thead><tbody>
+  <tr><td><code>Screen::list("facturas")</code></td><td>Búsqueda sin acentos ni mayúsculas, orden por clic, paginación, alta/edición en diálogo, baja con confirmación y exportación a CSV.</td></tr>
+  <tr><td><code>Screen::dashboard(key, title)</code></td><td>Tarjetas con <code>Metric::count</code>, <code>::sum</code>, <code>::average</code> y <code>::count_where</code>, más un gráfico de barras por mes con <code>ChartSpec::bars(entidad, campo, fecha)</code>.</td></tr>
+  <tr><td><code>Screen::settings("Ajustes")</code></td><td>Tema, carpeta de datos y, si se declaran, <code>.update(url_del_version.txt)</code> con <code>Autoupdate</code> y <code>.license(secreto)</code> con el aviso de licencia.</td></tr>
+  <tr><td><code>Screen::custom("kiosco", "Kiosco", view)</code></td><td>Una pantalla escrita a mano que convive con las demás: recibe <code>&amp;AppState</code> y devuelve un <code>El</code>.</td></tr>
+  </tbody></table></div>
+
+  <h3>Datos</h3>
+  <p>Una tabla por entidad en <code>%APPDATA%&lt;app_key&gt;\datos</code>, en CSV con punto y coma y BOM para que Excel abra los acentos. La escritura es atómica: primero <code>.csv.tmp</code> con <code>sync_all</code>, después un rename sobre el archivo. Queda el <code>.bak</code> de la versión anterior. Un archivo roto se aparta como <code>.bad-1.csv</code> y la app avisa en vez de arrancar vacía. Un <code>.lock</code> con el PID impide que dos ventanas escriban la misma carpeta.</p>
+  <p>Agregar un campo no corre las columnas: la cabecera del CSV manda y la columna nueva se carga vacía. Los importes se guardan con dos decimales y se comparan como número.</p>
+
+  <h3>Capturas para el agente</h3>
+  <figure class="code"><figcaption>dev-win7.ps1 o el exe directo</figcaption><pre><code># Una captura por pantalla, sin abrir ventana
+.\facturas.exe --snap snap\lista.png
+.\facturas.exe --snap snap\resumen.png --page resumen
+.\facturas.exe --snap snap\alta.png --new
+.\facturas.exe --snap snap\oscuro.png --dark
+
+# Lo mismo por clave o por índice
+.\facturas.exe --snap snap\clientes.png --page clientes
+.\facturas.exe --snap snap\tercera.png --page 2</code></pre></figure>
+  <p><code>--page</code> acepta la clave de la pantalla, su título o el índice. <code>--new</code> abre el formulario de alta de la primera tabla. Con eso el agente revisa cada estado sin pedirle nada al usuario.</p>
+
+  <h3>Validación de la declaración</h3>
+  <p><code>Blueprint::check()</code> devuelve los problemas con los nombres que escribió el agente: una pantalla que apunta a una entidad inexistente, una métrica con un campo que no existe, dos pantallas con la misma clave, un <code>sample</code> con menos valores que campos. La app arranca igual y muestra el aviso en una banda roja; un test lo convierte en error de compilación. No se inventa un resultado.</p>
+
+  <h3>Límites</h3>
+  <ul>
+  <li>Las relaciones entre entidades se declaran como un campo de texto: no hay integridad referencial ni borrado en cascada.</li>
+  <li>No hay impresión de comprobantes; para eso va <code>Screen::custom</code>.</li>
+  <li>Importar lee <code>&lt;entidad&gt;-para-importar.csv</code> de la carpeta de exportados; el diálogo nativo del sistema queda para una etapa siguiente.</li>
+  <li>La fila seleccionada se pierde al cambiar de pantalla: una tabla a la vista, un estado de tabla.</li>
+  </ul>
+  </section>
 <section id="recetas">
 <h2>Recetas</h2>
 <h3>Un CRUD en 30 líneas</h3>

@@ -627,6 +627,31 @@ pub fn on_toggle&lt;S: 'static&gt;(mut self, f: impl Fn(&amp;mut S) + Clone + 's
 pub fn build(&amp;self, k: &amp;Kit) -&gt; El</code></pre></figure><figure class="code"><figcaption>Date, Calendar y DatePicker · ejemplo de tres líneas</figcaption><pre><code>let d = Date::from_ymd(2024, 2, 29).unwrap_or_else(Date::today);
 let cal = Calendar::new(&amp;s.cal).on_pick::&lt;App&gt;(|s, d| s.picked.push(d)).build(&amp;k);
 let picker = DatePicker::new(&amp;s.field).state(&amp;mut s.cal).open(true).build(&amp;k);</code></pre></figure>
+<h3>Emitir y leer una licencia <span class="tag-new">real</span></h3>
+<p>El flujo completo son tres piezas: el script que emite, el archivo que lee la app y el aviso que ve el usuario. La app llama a <code>status(app, secret, now)</code> y decide con <code>allows_app()</code>: solo <code>Valid</code> y <code>ExpiringSoon</code> dejan entrar. <code>ExpiringSoon</code> es 15 días o menos.</p>
+<figure class="code"><figcaption>Emisión, archivo y aviso</figcaption><pre><code># el vendedor emite para el equipo del cliente
+.\scripts\make-license.ps1 -User "Ana Perez" -Machine b124c8583498 -Days 365 -Edition "Estudio Rune" -Secret $env:RUNE_SECRET -Out licencia.txt
+
+# la app, al arrancar
+let estado = rune_kit::status("mi-app", SECRET, ahora);
+if !estado.allows_app() { /* mostrar LicenseNotice y bloquear */ }
+let aviso = LicenseNotice::new(&amp;estado).compact(true).build(&amp;k);</code></pre></figure>
+<p>El archivo vive en <code>%APPDATA%\&lt;app&gt;\licencia.txt</code> y tiene seis líneas: usuario, máquina, vencimiento en segundos Unix, edición, un <code>---</code> y la firma en 64 hex.</p>
+<p class="small"><strong>Dos trampas.</strong> Primero: en PowerShell 5.1, <code>[System.Security.Cryptography.HMACSHA256]::Create()</code> devuelve un HMACSHA1 de 160 bits, porque <code>Create()</code> es el método estático heredado de <code>HMAC</code>; la firma sale de 40 hex y <code>verify</code> la rechaza. Usá <code>::new($clave)</code>. Segundo: <code>machine_id()</code> usa el serial del volumen del sistema, así que reformatear Windows invalida la licencia y hay que emitir otra.</p>
+<h3>Autoactualización <span class="tag-new">real</span></h3>
+<p>La app compara su versión con un manifiesto publicado, y si hay una nueva se lo dice al usuario. Descargar, verificar y reemplazar lo hace <code>scripts/update.ps1</code>, que ya restaura el exe anterior si el reemplazo falla.</p>
+<figure class="code"><figcaption>Manifiesto publicado y comprobación en la app</figcaption><pre><code># version.txt servido junto al zip
+version=1.4.2
+url=https://ejemplo.com/mi-app/1.4.2.zip
+sha256=3f2a...64 hex en minusculas
+notes=Corrige la impresion de tickets
+mandatory=false
+
+# en la app
+if let Some(m) = rune_kit::check_for_update("1.4.1", "https://ejemplo.com/mi-app/version.txt")? {
+    rune_kit::apply(&amp;m, app_dir, "mi-app.exe", true)?;
+}</code></pre></figure>
+<p class="small"><strong>Límites reales.</strong> El manifiesto no está firmado: se verifica el hash que él mismo anuncia, así que quien controle el canal cambia URL y hash juntos. Para confianza real hay que firmarlo con <code>sign</code>/<code>verify</code>. En Windows 7 sin el parche de TLS 1.2, <code>URLDownloadToFileW</code> puede no conectar con servidores modernos. Y solo reemplaza el exe: no instala DLLs ni datos.</p>
 <h3>Catalog, Lang y plural <span class="tag-new">real</span></h3>
 <p><code>Lang</code> deriva <code>Copy</code>, <code>Debug</code>, <code>Default</code> (<code>Es</code>), <code>Eq</code> y <code>PartialEq</code>; <code>Catalog</code> tiene campos privados y deriva <code>Clone</code>, <code>Debug</code> y <code>Default</code>. <code>Catalog</code> guarda los overrides aparte de la tabla de fábrica. <code>get</code> devuelve el override, el texto de fábrica o la clave, en ese orden; <code>set</code> afecta a los dos idiomas y sobrevive a <code>set_lang</code>. <code>t</code> sustituye marcadores <code>{name}</code> y deja los desconocidos como están. <code>plural</code> usa solo dos formas: <code>n == 1</code> y el resto; interpola <code>{n}</code>.</p>
 <p><code>detect</code> consulta <code>GetUserDefaultUILanguage</code> y, si no alcanza, <code>LANG</code>, <code>LC_ALL</code>, <code>LC_MESSAGES</code> y <code>LANGUAGE</code>. Sin señales devuelve <code>Lang::En</code>.</p>

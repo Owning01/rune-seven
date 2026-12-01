@@ -35,3 +35,11 @@ Antes de escribir UI, buscá el componente en el manual. Tiene el inventario com
 ## Commit
 
 Commiteá el cambio con su razón. Preguntá antes de hacer push.
+
+## Trampas conocidas
+
+**Firmar con PowerShell 5.1.** `[System.Security.Cryptography.HMACSHA256]::Create()` devuelve un **HMACSHA1** de 160 bits: `Create()` es el método estático heredado de `HMAC` y no el del tipo. La firma sale de 40 hex y `license::verify` la rechaza. Usá siempre `[System.Security.Cryptography.HMACSHA256]::new($clave)`, que da los 64 hex correctos. Lo usa `scripts/make-license.ps1`.
+
+**Reformatear Windows invalida la licencia.** `machine_id()` es SHA-256 de `COMPUTERNAME` más el serial del volumen del sistema, en 12 hex. Un formateo cambia el serial y a veces el nombre: el equipo pasa a tener otro id y la licencia cae en `WrongMachine`. Hay que pedir el id nuevo y emitir otra.
+
+**Un rojo con el árbol ocupado no cuenta.** Con varios `cargo` compilando a la vez se vio un test fallar una vez y pasar en las tres corridas siguientes. Corré `scripts/test-all.ps1` con la máquina quieta antes de creer un fallo.

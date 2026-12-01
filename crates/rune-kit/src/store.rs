@@ -14,8 +14,9 @@
 //! - **Archivo roto apartado.** Si una linea no tiene la forma esperada, el archivo se mueve a
 //!   `<tabla>.bad-<n>.csv` y la carga devuelve `Recovered`, con el motivo. Nada se pisa en
 //!   silencio.
-//! - **Una instancia a la vez.** El directorio se toma con un `.lock` que guarda el PID; si ese
-//!   proceso ya no existe, se toma igual. Dos ventanas no pueden escribir la misma tabla.
+//! - **Una instancia a la vez.** El directorio se toma abriendo un `.lock` sin compartir: mientras
+//!   la ventana viva, otra no puede abrirlo. Si el proceso muere, Windows suelta el handle y el
+//!   archivo que queda no impide el proximo arranque. Dos ventanas no escriben la misma tabla.
 //!
 //! # Formato
 //!
@@ -91,19 +92,39 @@ pub struct Store {
 
 impl Drop for Store {
     fn drop(&mut self) {
-        drop(self.held.take());
-        drop(fs::remove_file(&self.lock));
+        // Solo borra el `.lock` si lo tomo: el de otra instancia no se toca.
+        if self.held.take().is_some() {
+            drop(fs::remove_file(&self.lock));
+        }
     }
 }
 
 impl Store {
     /// Abre `%APPDATA%\<app>\datos`. Es la ruta que usa una app instalada.
     pub fn open(app: &str) -> Result<Store, StoreError> {
+        Store::open_at(Store::user_dir(app))
+    }
+
+    /// La carpeta de datos de una app instalada, sin abrirla.
+    pub fn user_dir(app: &str) -> PathBuf {
         let base = std::env::var_os("APPDATA")
             .map(PathBuf::from)
             .or_else(|| std::env::var_os("USERPROFILE").map(|home| PathBuf::from(home).join("AppData").join("Roaming")))
             .unwrap_or_else(|| PathBuf::from("."));
-        Store::open_at(base.join(sanitize(app)).join("datos"))
+        base.join(sanitize(app)).join("datos")
+    }
+
+    /// Abre el directorio **sin tomar el lock**, para leer cuando otra instancia lo tiene.
+    /// `save`, `remove` y `restore_backup` fallan con `Busy`: mirar no es editar.
+    pub fn open_read_only_at(dir: impl Into<PathBuf>) -> Store {
+        let dir = dir.into();
+        let lock = dir.join(".lock");
+        Store { dir, lock, held: None }
+    }
+
+    /// True si esta instancia no puede escribir.
+    pub fn is_read_only(&self) -> bool {
+        self.held.is_none()
     }
 
     /// Abre una carpeta concreta (tests y apps portables).
@@ -112,12 +133,11 @@ impl Store {
         fs::create_dir_all(&dir)
             .map_err(|error| StoreError::Io(format!("no se pudo crear {}: {error}", dir.display())))?;
         let lock = dir.join(".lock");
-        let held = exclusive_open(&lock).map_err(|error| {
-            StoreError::Busy(format!(
-                "otra instancia de la app está usando los datos ({}): {error}",
-                dir.display()
-            ))
-        })?;
+        // El error de Windows ("el proceso no tiene acceso al archivo...") no le dice nada al
+        // usuario: lo que importa es que hay otra ventana abierta.
+        let held = exclusive_open(&lock).map_err(|_| StoreError::Busy(
+            "Otra ventana de la app está usando los datos".to_owned(),
+        ))?;
         Ok(Store { dir, lock, held: Some(held) })
     }
 
@@ -167,6 +187,9 @@ impl Store {
     /// Las filas con menos celdas que `keys` se completan vacias; las celdas de mas se
     /// descartan, asi una fila siempre entra en el esquema actual.
     pub fn save(&self, table: &str, keys: &[&str], rows: &[Vec<String>]) -> Result<(), StoreError> {
+        if self.is_read_only() {
+            return Err(StoreError::Busy("otra instancia tiene los datos: esta ventana es de solo lectura".to_owned()));
+        }
         let mut grid: Vec<Vec<String>> = Vec::with_capacity(rows.len() + 1);
         grid.push(keys.iter().map(|k| (*k).to_owned()).collect());
         for row in rows {

@@ -278,6 +278,20 @@ fn tap(rt: &mut rune::Runtime<AppState>, key: &str) {
 }
 
 #[test]
+fn una_segunda_instancia_abre_en_solo_lectura() {
+    let dir = temp_dir("second");
+    let first = state_in(&dir);
+    let second = state_in(&dir);
+    assert!(second.read_only, "el directorio ya lo tiene la primera: no se edita");
+    assert_eq!(second.tables[0].rows.len(), 2, "las filas se pueden leer");
+    let mut second = second;
+    second.start_new(0);
+    assert!(second.form.is_none(), "no se abre el alta en solo lectura");
+    drop(first);
+    drop(std::fs::remove_dir_all(&dir));
+}
+
+#[test]
 fn el_dashboard_suma_los_importes_de_la_tabla() {
     use rune::{Env, Runtime};
 

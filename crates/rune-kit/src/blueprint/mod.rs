@@ -137,6 +137,8 @@ pub struct AppState {
     pub form: Option<FormState>,
     /// Fila que espera confirmacion de borrado.
     pub delete_target: Option<usize>,
+    /// Otra instancia tiene el directorio de datos: se puede mirar, no editar.
+    pub read_only: bool,
     pub update_stage: Option<UpdateState>,
     pub(crate) store: Option<Store>,
     pub(crate) update: Option<Autoupdate>,
@@ -164,21 +166,25 @@ impl AppState {
             edits: Vec::new(),
             form: None,
             delete_target: None,
+            read_only: false,
             update_stage: None,
             store: None,
             update: None,
         };
-        let opened = match dir {
-            Some(dir) => Store::open_at(dir),
-            None => Store::open(blueprint.store_key()),
-        };
-        match opened {
+        let path = dir.unwrap_or_else(|| Store::user_dir(blueprint.store_key()));
+        match Store::open_at(&path) {
             Ok(store) => {
                 state.store = Some(store);
                 state.load_all();
             }
             Err(error) => {
-                state.banner = Some((Tone::Danger, format!("{error}. Los cambios no se van a guardar.")));
+                // Otra ventana tiene el directorio: se abre igual, en solo lectura, para que el
+                // usuario vea sus datos en vez de una app vacía.
+                state.table = TableState::new().key("bp-table");
+                state.store = Some(Store::open_read_only_at(&path));
+                state.read_only = true;
+                state.load_all();
+                state.banner = Some((Tone::Danger, format!("{error}. Esta ventana es de solo lectura; los cambios no se guardan.")));
             }
         }
         state.refresh_all();
@@ -398,6 +404,9 @@ impl AppState {
     }
 
     pub fn start_new(&mut self, entity: usize) {
+        if self.read_only {
+            return;
+        }
         let Some(spec) = self.blueprint.entities.get(entity) else {
             return;
         };
@@ -407,6 +416,9 @@ impl AppState {
     }
 
     pub fn start_edit(&mut self, entity: usize, row: usize) {
+        if self.read_only {
+            return;
+        }
         let Some(spec) = self.blueprint.entities.get(entity) else {
             return;
         };
@@ -486,6 +498,10 @@ impl AppState {
 
     /// Guarda el formulario abierto. Devuelve true si se guardo.
     pub fn commit_form(&mut self) -> bool {
+        if self.read_only {
+            self.cancel_form();
+            return false;
+        }
         if !self.validate_form() {
             return false;
         }
@@ -521,7 +537,7 @@ impl AppState {
 
     /// Borra la fila elegida.
     pub fn delete_row(&mut self, entity: usize, row: usize) {
-        if row >= self.tables[entity].rows.len() {
+        if self.read_only || row >= self.tables[entity].rows.len() {
             return;
         }
         self.tables[entity].rows.remove(row);
@@ -620,6 +636,9 @@ impl AppState {
                 Tone::Info => k.c.info,
                 Tone::Danger => k.c.danger,
             };
+            // En un kit cuyo rojo de peligro no contrasta como texto, el aviso va en tinta base
+            // sobre el fondo tintado: el color queda en el fondo y en el borde, no en las letras.
+            let ink = if k.invalid_text { color.fg } else { k.c.text_base };
             body = body.child(
                 row()
                     .key("bp-banner")
@@ -631,7 +650,7 @@ impl AppState {
                     .role("alert")
                     .label(message.clone())
                     .fill(k.alpha(color.bg, 0.14))
-                    .child(text(message.clone()).font(k.ty.ui_compact).color(color.fg).grow(1.0).wrap()),
+                    .child(text(message.clone()).font(k.ty.ui_compact).color(ink).grow(1.0).wrap()),
             );
         }
         body = body.child(content.w_full().grow(1.0).min_h(0.0));
@@ -643,7 +662,7 @@ impl AppState {
 
         let status = StatusBar::new()
             .left(self.notice.clone())
-            .badge("Local", k.c.success)
+            .badge(if self.read_only { "Solo lectura" } else { "Local" }, if self.read_only { k.c.warning } else { k.c.success })
             .right(format!("{} pantallas", self.blueprint.screens.len()))
             .build(&k)
             .key("bp-status");

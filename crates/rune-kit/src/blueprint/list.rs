@@ -65,13 +65,14 @@ pub fn view(state: &AppState, entity: usize, k: &Kit, layers: &mut Vec<El>) -> E
 
     bar = bar.child(
         Button::primary(spec.new_label())
+            .disabled(state.read_only)
             .on_press(move |s: &mut AppState| s.start_new(entity))
             .build(k)
             .key("bp-new"),
     );
     bar = bar.child(
         Button::new("Editar")
-            .disabled(data.selected.is_none())
+            .disabled(state.read_only || data.selected.is_none())
             .on_press(move |s: &mut AppState| {
                 if let Some(row) = s.tables[entity].selected {
                     s.start_edit(entity, row);
@@ -82,7 +83,7 @@ pub fn view(state: &AppState, entity: usize, k: &Kit, layers: &mut Vec<El>) -> E
     );
     bar = bar.child(
         Button::new("Eliminar")
-            .disabled(data.selected.is_none())
+            .disabled(state.read_only || data.selected.is_none())
             .on_press(move |s: &mut AppState| {
                 s.delete_target = s.tables[entity].selected;
             })
@@ -390,7 +391,8 @@ pub fn form_dialog(state: &AppState, form: &FormState, k: &Kit, layers: &mut Vec
         };
         item = item.child(control);
         if let Some(message) = error {
-            item = item.child(text(message).font(k.ty.small).color(k.c.danger.fg).wrap());
+            let ink = if k.invalid_text { k.c.danger.fg } else { k.c.danger.border };
+            item = item.child(text(message).font(k.ty.small).color(ink).wrap());
         } else if let Some(hint) = field.hint
             && !matches!(field.kind, FieldType::Bool)
         {

@@ -1015,7 +1015,7 @@ pub fn app() -&gt; Blueprint {
   </tbody></table></div>
 
   <h3>Datos</h3>
-  <p>Una tabla por entidad en <code>%APPDATA%&lt;app_key&gt;\datos</code>, en CSV con punto y coma y BOM para que Excel abra los acentos. La escritura es atómica: primero <code>.csv.tmp</code> con <code>sync_all</code>, después un rename sobre el archivo. Queda el <code>.bak</code> de la versión anterior. Un archivo roto se aparta como <code>.bad-1.csv</code> y la app avisa en vez de arrancar vacía. Un <code>.lock</code> con el PID impide que dos ventanas escriban la misma carpeta.</p>
+  <p>Una tabla por entidad en <code>%APPDATA%&lt;app_key&gt;\datos</code>, en CSV con punto y coma y BOM para que Excel abra los acentos. La escritura es atómica: primero <code>.csv.tmp</code> con <code>sync_all</code>, después un rename sobre el archivo. Queda el <code>.bak</code> de la versión anterior. Un archivo roto se aparta como <code>.bad-1.csv</code> y la app avisa en vez de arrancar vacía. Un <code>.lock</code> abierto sin compartir impide que dos ventanas escriban la misma carpeta: la segunda abre en solo lectura, con las filas a la vista y los botones de edición apagados.</p>
   <p>Agregar un campo no corre las columnas: la cabecera del CSV manda y la columna nueva se carga vacía. Los importes se guardan con dos decimales y se comparan como número.</p>
 
   <h3>Capturas para el agente</h3>

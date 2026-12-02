@@ -362,11 +362,8 @@ pub use calendar::*;
 pub use chart::*;
 pub use command_palette::*;
 pub use date::*;
-pub use high_contrast::*;
 pub use i18n::*;
 pub use license::*;
-pub use pos::*;
-pub use single_instance::*;
 pub use store::*;
 pub use wizard::*;
 

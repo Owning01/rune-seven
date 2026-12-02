@@ -14,6 +14,12 @@ use super::{AppState, Entity, FieldType, Tone};
 pub fn on_key(state: &mut AppState, event: &KeyEvent, _tx: &mut Tx) -> bool {
     match event.key {
         Key::Escape => {
+            // Esc cierra primero la lista abierta: el formulario es un paso mas atras.
+            if let Some(form) = state.form.as_mut()
+                && form.open_select.take().is_some()
+            {
+                return true;
+            }
             if state.form.is_some() {
                 state.cancel_form();
                 return true;
@@ -108,6 +114,13 @@ impl AppState {
 
     /// Lee `<entidad>-para-importar.csv` de la misma carpeta y agrega las filas validas.
     pub fn import(&mut self, entity: usize) {
+        if self.read_only {
+            self.banner = Some((
+                Tone::Danger,
+                "La app está en solo lectura: otra ventana tiene los datos.".to_owned(),
+            ));
+            return;
+        }
         let Some(spec) = self.blueprint.entities.get(entity) else {
             return;
         };
@@ -135,7 +148,7 @@ impl AppState {
         } else if rejected == 0 {
             format!("{added} fila(s) importadas.")
         } else {
-            format!("{added} fila(s) importadas y {rejected} rechazadas por datos incompletos.")
+            format!("{added} fila(s) importadas y {rejected} rechazadas por datos incompletos o repetidos.")
         };
         self.notice = message.clone();
         self.banner = Some((Tone::Info, message));
@@ -214,10 +227,9 @@ pub fn import_rows(
             }
             cells.push(value.unwrap_or_default());
         }
-        // El calculado sale de la cuenta, no del archivo: la columna puede venir vacia.
-        if ok && spec.resolve_computed(&mut cells).is_err() {
-            ok = false;
-        }
+        // El calculado sale de la cuenta cuando el archivo trae los operandos. Si solo trae el
+        // total, se respeta lo que vino: recalcularlo daria 0,00 y borraria el dato.
+        spec.refresh_computed(&mut cells);
         if ok {
             for (index, field) in spec.fields.iter().enumerate() {
                 if !field.unique {

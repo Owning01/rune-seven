@@ -40,7 +40,7 @@ La regla es simple: **`win7-fast` para trabajar, `release` para entregar**. `dev
 
 | Preset | Contenido | Tests |
 | :--- | :--- | :--- |
-| `blueprint` | App declarativa: `src/app.rs` con entidades, campos y pantallas, y un `main.rs` de cuatro líneas. Trae tabla, alta/edición/baja, búsqueda, orden, paginación, KPIs, ajustes, persistencia atómica y exportación. Ver [App declarativa](docs/manual/index.html#blueprint). | 0 |`r`n| `starter` (default) | Barra Win7, dos `StatCard`, contador, filtro, lista con `Checkbox`, tema y `StatusBar`, con atajos de teclado. | 4 |
+| `blueprint` | App declarativa: `src/app.rs` con entidades, campos y pantallas, y un `main.rs` de cuatro líneas. Trae tabla, alta/edición/baja, búsqueda, orden, paginación, relaciones entre entidades, campos calculados, importación y exportación CSV, KPIs, ajustes y persistencia atómica. Ver [App declarativa](docs/manual/index.html#blueprint). | 0 |`r`n| `starter` (default) | Barra Win7, dos `StatCard`, contador, filtro, lista con `Checkbox`, tema y `StatusBar`, con atajos de teclado. | 4 |
 | `dashboard` | `WindowTitlebar`, 3 `StatCard`, `Table` ordenable, filtro `SegmentedControl` y `StatusBar`. | 2 |
 | `crud` | `TextInput` de búsqueda, alta, baja y completado sobre una lista, con `StatusBar`. | 2 |
 | `settings` | Panel de configuración: sidebar de categorías, `Switch`, `RadioGroup`, tema claro/oscuro y `StatusBar`. | 4 |

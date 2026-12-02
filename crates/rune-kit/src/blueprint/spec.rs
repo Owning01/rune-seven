@@ -257,6 +257,17 @@ impl Blueprint {
                         }
                     }
                     FieldType::Computed(how) => {
+                        // El producto guarda centavos por centavos y divide por 100: el primer
+                        // operando tiene que ser una cantidad, no otro importe.
+                        if let Computed::Product { a, b } = how
+                            && entity.field_named(a).is_some_and(|f| f.kind == FieldType::Money)
+                            && entity.field_named(b).is_some_and(|f| f.kind == FieldType::Money)
+                        {
+                            out.push(format!(
+                                "la cuenta de «{}» en «{}» multiplica dos importes: el resultado sale cien veces más grande. La cantidad va como Number y el precio como Money",
+                                field.label, entity.title
+                            ));
+                        }
                         for operand in how.operands() {
                             match entity.field_named(operand) {
                                 None => out.push(format!(
@@ -415,6 +426,35 @@ impl Entity {
     ///
     /// Se llama al guardar y al sembrar los ejemplos: lo que se guarda es el resultado, no una
     /// formula. Devuelve el primer error, con el nombre del campo.
+    /// Recalcula los campos calculados que tienen de donde. Devuelve cuantos resolvio.
+    ///
+    /// Es la carga de una tabla vieja o de un CSV de otro sistema: si ningun operando trae valor,
+    /// el calculado se deja como vino (o vacio). Inventar un cero borraria el total que si traia
+    /// el archivo.
+    pub fn refresh_computed(&self, cells: &mut [String]) -> usize {
+        let mut filled = 0;
+        for (index, field) in self.fields.iter().enumerate() {
+            let FieldType::Computed(how) = field.kind else {
+                continue;
+            };
+            let has_input = how.operands().iter().any(|key| {
+                self.index_of(key)
+                    .and_then(|i| cells.get(i))
+                    .is_some_and(|value| !value.trim().is_empty())
+            });
+            if !has_input {
+                continue;
+            }
+            if let Ok(value) = how.value(self, cells)
+                && let Some(cell) = cells.get_mut(index)
+            {
+                *cell = value;
+                filled += 1;
+            }
+        }
+        filled
+    }
+
     pub fn resolve_computed(&self, cells: &mut [String]) -> Result<(), String> {
         for (index, field) in self.fields.iter().enumerate() {
             let FieldType::Computed(how) = field.kind else {

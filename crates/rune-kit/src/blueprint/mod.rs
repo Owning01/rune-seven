@@ -286,6 +286,13 @@ impl AppState {
                             drop(entity.resolve_computed(row));
                         }
                         seeded.push(index);
+                    } else {
+                        // Una fila de antes de declarar el calculado, o escrita a mano, llega con
+                        // la columna vacia: se resuelve al cargar para no dejar huecos en la tabla.
+                        let filled: usize = rows.iter_mut().map(|row| entity.refresh_computed(row)).sum();
+                        if filled > 0 {
+                            seeded.push(index);
+                        }
                     }
                     self.tables[index].rows = rows;
                 }
@@ -293,8 +300,11 @@ impl AppState {
             }
         }
         self.store = Some(store);
-        for index in seeded {
-            self.persist(index);
+        // En solo lectura no se guarda: lo resuelto vale para esta ventana y el archivo no se toca.
+        if !self.read_only {
+            for index in seeded {
+                self.persist(index);
+            }
         }
         if let Some(detail) = recovered {
             self.banner = Some((Tone::Info, detail));
@@ -585,6 +595,8 @@ impl AppState {
         // Los calculados se resuelven aca, con las celdas ya normalizadas: lo que se guarda es el
         // resultado, no una formula que el usuario pueda romper.
         if let Err(error) = spec.resolve_computed(&mut cells) {
+            // Lo escrito no se pierde: el diálogo sigue abierto con el error a la vista.
+            self.form = Some(form);
             self.banner = Some((Tone::Danger, error));
             return false;
         }

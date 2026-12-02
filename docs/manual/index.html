@@ -980,7 +980,7 @@ pub fn app() -&gt; Blueprint {
         )
         .screen(Screen::settings("Ajustes"))
 }</code></pre></figure>
-  <p>Son 40 líneas por app, contra 200 a 350 escritas a mano. Lo que no se escribe no se rompe: sin estado, sin handlers y sin <code>if</code>, el agente no puede desincronizar la vista con los datos.</p>
+  <p>Son 60 líneas por app, contra 200 a 350 escritas a mano. Lo que no se escribe no se rompe: sin estado, sin handlers y sin <code>if</code>, el agente no puede desincronizar la vista con los datos.</p>
 
   <h3>Campos</h3>
   <div class="tscroll"><table><thead><tr><th>Constructor</th><th>Qué guarda</th><th>Cómo se ve y se ordena</th></tr></thead><tbody>
@@ -993,7 +993,7 @@ pub fn app() -&gt; Blueprint {
   <tr><td><code>EntityField::link(key, label, entidad, campo)</code></td><td>El texto de un campo de otra entidad, como estaba al elegirlo. Si esa fila se renombra o se borra, esta conserva lo que decía.</td><td>Un <code>Select</code> con las filas del otro lado; vacío avisa que todavía no hay.</td></tr>
   <tr><td><code>EntityField::computed(key, label, cuenta)</code></td><td>El resultado de la cuenta, con dos decimales. No se escribe: lo resuelve la app al guardar.</td><td>A la derecha, en mono, con la marca «calculado» en el formulario.</td></tr>
   </tbody></table></div>
-  <p>Las cuentas son un enum cerrado, no una fórmula en texto: <code>Computed::Product { a: "cantidad", b: "precio" }</code>, <code>Computed::Sum</code> y <code>Computed::Difference</code>. Los dos operandos van en centavos y multiplican en <code>i128</code>, así una cantidad grande no desborda. <code>check()</code> avisa si el link apunta a una entidad o un campo que no existen, y si la cuenta usa un campo de texto o un calculado.</p>
+  <p>Las cuentas son un enum cerrado, no una fórmula en texto: <code>Computed::Product { a: "cantidad", b: "precio" }</code>, <code>Computed::Sum</code> y <code>Computed::Difference</code>. En el producto el primero es una cantidad (<code>Number</code>) y el segundo un importe (<code>Money</code>); dos importes multiplicados dan cien veces más y <code>check()</code> lo avisa. Un link guarda texto: dos filas con el mismo nombre son la misma opción. Los dos operandos van en centavos y multiplican en <code>i128</code>, así una cantidad grande no desborda. <code>check()</code> avisa si el link apunta a una entidad o un campo que no existen, y si la cuenta usa un campo de texto o un calculado.</p>
   <div class="tscroll"><table><thead><tr><th>Método</th><th>Qué hace</th></tr></thead><tbody>
   <tr><td><code>.required()</code></td><td>No se puede guardar vacío. El diálogo dice "obligatorio".</td></tr>
   <tr><td><code>.unique()</code></td><td>No se repite en otra fila; al editar no se compara contra sí misma.</td></tr>

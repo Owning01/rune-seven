@@ -91,8 +91,8 @@ pub fn view(state: &AppState, entity: usize, k: &Kit, layers: &mut Vec<El>) -> E
             .key("bp-delete"),
     );
     bar = bar.child(
+        // Exportar no toca los datos de la app: se puede sacar una copia tambien en solo lectura.
         Button::ghost("Exportar")
-            .disabled(state.read_only)
             .on_press(move |s: &mut AppState| s.export(entity))
             .build(k)
             .key("bp-export"),
@@ -563,7 +563,7 @@ pub fn form_dialog(state: &AppState, form: &FormState, k: &Kit, layers: &mut Vec
 
     // El alto del cuerpo sale del alto declarado de la ventana: un formulario largo entra entero
     // en una ventana alta y scrollea en una chica, sin pasarse nunca del borde.
-    let cap = (state.blueprint.size.1 - 240.0).clamp(300.0, 520.0);
+    let cap = (state.blueprint.size.1 - 150.0).clamp(220.0, 520.0);
     let scroll = col()
         .key("bp-form-scroll")
         .w_full()

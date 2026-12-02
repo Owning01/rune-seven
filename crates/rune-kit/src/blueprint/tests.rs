@@ -287,6 +287,15 @@ fn una_segunda_instancia_abre_en_solo_lectura() {
     let mut second = second;
     second.start_new(0);
     assert!(second.form.is_none(), "no se abre el alta en solo lectura");
+    // Importar escribe: en solo lectura se rechaza antes de leer el archivo.
+    let before = second.tables[0].rows.len();
+    second.import(0);
+    assert_eq!(second.tables[0].rows.len(), before, "no entran filas");
+    assert!(
+        second.banner.as_ref().is_some_and(|(tone, text)| *tone == Tone::Danger && text.contains("solo lectura")),
+        "el aviso dice por qué: {:?}",
+        second.banner
+    );
     drop(first);
     drop(std::fs::remove_dir_all(&dir));
 }
@@ -357,6 +366,125 @@ fn cambiar_de_pantalla_cierra_el_formulario_y_la_seleccion() {
     state.go_to(9);
     assert_eq!(state.page, 1, "una pantalla que no existe se ignora");
 
+    drop(std::fs::remove_dir_all(&dir));
+}
+
+#[test]
+fn una_cuenta_rota_no_cierra_el_formulario_ni_pierde_lo_escrito() {
+    let dir = temp_dir("computed-error");
+    let roto = Box::leak(Box::new(
+        Blueprint::new("Rota", (1100.0, 700.0))
+            .entity(
+                Entity::new("cosas", "Cosas", "Cosa")
+                    .field(EntityField::text("nombre", "Nombre"))
+                    .field(EntityField::computed(
+                        "total",
+                        "Total",
+                        Computed::Sum { a: "nombre", b: "fantasma" },
+                    )),
+            )
+            .screen(Screen::list("cosas")),
+    ));
+    let mut state = AppState::open(roto, Some(dir.clone()));
+    state.start_new(0);
+    state.form.as_mut().expect("alta").cells[0] = "Ana".to_owned();
+    assert!(!state.commit_form(), "la cuenta rota no guarda");
+    assert!(state.form.is_some(), "el diálogo sigue abierto");
+    assert_eq!(
+        state.form.as_ref().map(|f| f.cells[0].clone()).unwrap_or_default(),
+        "Ana",
+        "lo escrito no se pierde"
+    );
+    drop(state);
+    drop(std::fs::remove_dir_all(&dir));
+}
+
+#[test]
+fn una_fila_vieja_rellena_el_calculado_al_abrir_y_sin_operandos_queda_en_blanco() {
+    let dir = temp_dir("computed-load");
+    {
+        let mut state = AppState::open(facturador(), Some(dir.clone()));
+        // Dos filas escritas antes de existir el calculado: una con cantidad y precio, otra sin.
+        state.tables[1].rows.push(vec![
+            "F-9".to_owned(),
+            "Ana".to_owned(),
+            "4".to_owned(),
+            "250,00".to_owned(),
+            String::new(),
+        ]);
+        state.tables[1].rows.push(vec![
+            "F-0".to_owned(),
+            "Ana".to_owned(),
+            String::new(),
+            String::new(),
+            String::new(),
+        ]);
+        state.persist(1);
+    }
+    let state = AppState::open(facturador(), Some(dir.clone()));
+    let fila = |n: &str| {
+        state.tables[1]
+            .rows
+            .iter()
+            .find(|r| r.first().map(String::as_str) == Some(n))
+            .cloned()
+            .unwrap_or_default()
+    };
+    assert_eq!(fila("F-9").get(4).map(String::as_str), Some("1.000,00"), "4 × 250,00");
+    assert_eq!(
+        fila("F-0").get(4).map(String::as_str),
+        Some(""),
+        "sin cantidad ni precio no se inventa un cero"
+    );
+    drop(state);
+    drop(std::fs::remove_dir_all(&dir));
+}
+
+#[test]
+fn check_avisa_si_el_producto_multiplica_dos_importes() {
+    let roto = Box::leak(Box::new(
+        Blueprint::new("Rota", (1100.0, 700.0))
+            .entity(
+                Entity::new("lineas", "Líneas", "Línea")
+                    .field(EntityField::money("precio", "Precio"))
+                    .field(EntityField::money("alicuota", "Alícuota"))
+                    .field(EntityField::computed(
+                        "total",
+                        "Total",
+                        Computed::Product { a: "precio", b: "alicuota" },
+                    )),
+            )
+            .screen(Screen::list("lineas")),
+    ));
+    let problems = roto.check().join(" | ");
+    assert!(problems.contains("cien veces"), "avisa del factor: {problems}");
+}
+
+#[test]
+fn escape_cierra_la_lista_abierta_y_no_el_formulario() {
+    use rune::{Env, Key, KeyEvent, Mods, Runtime};
+
+    let dir = temp_dir("escape-select");
+    let mut state = AppState::open(facturador(), Some(dir.clone()));
+    state.page = 1;
+    state.start_new(1);
+    let mut rt = Runtime::new(state, super::view, (1100.0, 700.0), Env::new(false, 1.0));
+    rt.frame(0.0);
+    rt.state.form.as_mut().expect("alta").open_select = Some(1);
+    rt.frame(0.0);
+    let esc = KeyEvent { key: Key::Escape, mods: Mods::default() };
+    rt.key(esc.clone());
+    rt.frame(0.0);
+    assert!(rt.state.form.is_some(), "el formulario sigue abierto");
+    assert!(
+        rt.state.form.as_ref().is_some_and(|f| f.open_select.is_none()),
+        "la lista se cerro"
+    );
+    // El segundo Esc cierra el formulario.
+    rt.key(esc);
+    rt.frame(0.0);
+    assert!(rt.state.form.is_none(), "sin lista abierta, Esc cierra el alta");
+    drop(rt);
     drop(std::fs::remove_dir_all(&dir));
 }
 
@@ -505,6 +633,23 @@ fn importar_acepta_columnas_en_otro_orden_y_calcula_el_total() {
     assert_eq!(rejected, 1, "la fila sin número se rechaza");
     assert_eq!(accepted.len(), 1);
     assert_eq!(accepted[0], vec!["F-7", "Beto", "2", "500,00", "1.000,00"]);
+}
+
+#[test]
+fn importar_respeta_un_total_que_viene_sin_cantidad_ni_precio() {
+    use super::actions::import_rows;
+
+    let spec = facturador().entity_named("facturas").expect("facturas existe");
+    let rows = vec![
+        ["Número", "Cliente", "Total"].map(str::to_owned).to_vec(),
+        ["F-8", "Ana", "9.999,00"].map(str::to_owned).to_vec(),
+    ];
+    let (accepted, rejected) = import_rows(spec, &[], &rows);
+    assert_eq!(rejected, 0, "la fila entra");
+    assert_eq!(
+        accepted[0][4], "9.999,00",
+        "sin operandos no se recalcula: el total del archivo se conserva"
+    );
 }
 
 #[test]

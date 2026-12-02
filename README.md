@@ -40,12 +40,18 @@ La regla es simple: **`win7-fast` para trabajar, `release` para entregar**. `dev
 
 | Preset | Contenido | Tests |
 | :--- | :--- | :--- |
-| `blueprint` | App declarativa: `src/app.rs` con entidades, campos y pantallas, y un `main.rs` de cuatro líneas. Trae tabla, alta/edición/baja, búsqueda, orden, paginación, relaciones entre entidades, campos calculados, importación y exportación CSV, KPIs, ajustes y persistencia atómica. Ver [App declarativa](docs/manual/index.html#blueprint). | 0 |`r`n| `starter` (default) | Barra Win7, dos `StatCard`, contador, filtro, lista con `Checkbox`, tema y `StatusBar`, con atajos de teclado. | 4 |
+| `blueprint` | App declarativa: `src/app.rs` con entidades, campos y pantallas, y un `main.rs` de cuatro líneas. Trae tabla, alta/edición/baja, búsqueda, orden, paginación, relaciones entre entidades, campos calculados, importación y exportación CSV, KPIs, ajustes y persistencia atómica. Ver [App declarativa](docs/manual/index.html#blueprint). | 0 |
+| `starter` (default) | Barra Win7, dos `StatCard`, contador, filtro, lista con `Checkbox`, tema y `StatusBar`, con atajos de teclado. | 4 |
 | `dashboard` | `WindowTitlebar`, 3 `StatCard`, `Table` ordenable, filtro `SegmentedControl` y `StatusBar`. | 2 |
 | `crud` | `TextInput` de búsqueda, alta, baja y completado sobre una lista, con `StatusBar`. | 2 |
 | `settings` | Panel de configuración: sidebar de categorías, `Switch`, `RadioGroup`, tema claro/oscuro y `StatusBar`. | 4 |
 | `crm` | Contactos con embudo de 5 etapas, 3 KPIs, búsqueda sin acentos, `Table` ordenable, detalle con notas, persistencia y atajos. Entra en 800×600. | 9 |
 | `restaurant` | 12 mesas en grilla 4×3 con estado, pedido por mesa con cantidades y total, cocina con pedidos en preparación/listo, caja con historial del día, persistencia y atajos `1`..`9`/`Enter`/`Supr`/`F2`. Entra en 800×600. | 9 |
+| `inventory` | Stock de un depósito: siete columnas, KPIs, filtro «solo bajo mínimo» y «Reponer» al doble del mínimo. Importes en centavos. | 4 |
+| `appointments` | Turnos de un consultorio de 09:00 a 18:00; «Siguiente» marca atendido y mueve el foco. KPIs y filtro por estado. | 4 |
+| `workshop` | Órdenes de reparación con ciclo ingresado → en reparación → esperando repuesto → listo → entregado, y un KPI por estado. | 4 |
+| `billing` | Comprobantes en centavos con neto, IVA 21 % y total; «Emitir» y «Cobrar» avanzan el estado. Filtro por estado. | 4 |
+| `agenda` | `SplitView`: contactos a la izquierda, detalle con teléfono, email y notas a la derecha, «Llamar hoy» y KPIs de llamados. | 4 |
 
 ```powershell
 .\scripts\new-win7-app.ps1 -Name panel -Preset dashboard

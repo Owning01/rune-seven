@@ -913,15 +913,20 @@ let _drawer = CashDrawer::open();</code></pre>
 </section>
 <section id="presets">
 <h2>Presets</h2>
-<p><code>-Preset</code> elige el <code>main.rs</code> inicial. Los seis salen con el kit moderno, compilan y pasan <code>cargo test</code> tal como se generan. Con <code>-Style win7</code> cualquiera arranca con el look clásico.</p>
+<p><code>-Preset</code> elige el <code>main.rs</code> inicial. Los doce salen con el kit moderno, compilan y pasan <code>cargo test</code> tal como se generan. Con <code>-Style win7</code> cualquiera arranca con el look clásico.</p>
 <div class="tscroll"><table><thead><tr><th>Preset</th><th>Qué trae</th><th>Tests</th></tr></thead><tbody>
 <tr><td><code>starter</code> (default)</td><td>Barra Win7, dos <code>StatCard</code>, contador, filtro, lista con <code>Checkbox</code>, tema y <code>StatusBar</code>, con atajos.</td><td>4</td></tr>
 <tr><td><code>dashboard</code></td><td><code>WindowTitlebar</code>, 3 <code>StatCard</code>, <code>Table</code> ordenable, filtro <code>SegmentedControl</code> y <code>StatusBar</code>.</td><td>2</td></tr>
 <tr><td><code>crud</code></td><td><code>TextInput</code> de búsqueda, alta, baja y completado sobre una lista, con <code>StatusBar</code>.</td><td>2</td></tr>
 <tr><td><code>settings</code></td><td>Sidebar de categorías, <code>Switch</code>, <code>RadioGroup</code>, tema claro/oscuro y <code>StatusBar</code>.</td><td>4</td></tr>
-  <tr><td><code>blueprint</code></td><td>App declarativa: <code>app.rs</code> con entidades, campos y pantallas, y el <code>main.rs</code> de cuatro líneas. Trae tabla, ABM, búsqueda, orden, paginación, KPIs, ajustes, persistencia y exportación. Ver <a href="#blueprint">App declarativa</a>.</td><td>0</td></tr>
+  <tr><td><code>blueprint</code></td><td>App declarativa: <code>app.rs</code> con entidades, campos y pantallas, y el <code>main.rs</code> de cuatro líneas. Trae tabla, ABM, búsqueda, orden, paginación, relaciones, campos calculados, importación y exportación CSV, KPIs y ajustes. Ver <a href="#blueprint">App declarativa</a>.</td><td>0</td></tr>
 <tr><td><code>crm</code></td><td>Contactos con embudo de 5 etapas, 3 KPIs, búsqueda sin acentos, <code>Table</code> ordenable, detalle con notas, persistencia y atajos. Entra en 800×600.</td><td>9</td></tr>
 <tr><td><code>restaurant</code></td><td>12 mesas en grilla 4×3, pedido por mesa, cocina y caja, persistencia y atajos <code>1</code>..<code>9</code>/<code>Enter</code>/<code>Supr</code>/<code>F2</code>. Entra en 800×600.</td><td>9</td></tr>
+<tr><td><code>inventory</code></td><td>Stock de un depósito: siete columnas, KPIs, filtro «solo bajo mínimo» y «Reponer» al doble del mínimo. Importes en centavos.</td><td>4</td></tr>
+<tr><td><code>appointments</code></td><td>Turnos de un consultorio de 09:00 a 18:00; «Siguiente» marca atendido y mueve el foco. KPIs y filtro por estado.</td><td>4</td></tr>
+<tr><td><code>workshop</code></td><td>Órdenes de reparación con ciclo ingresado → en reparación → esperando repuesto → listo → entregado, y un KPI por estado.</td><td>4</td></tr>
+<tr><td><code>billing</code></td><td>Comprobantes en centavos con neto, IVA 21 % y total; «Emitir» y «Cobrar» avanzan el estado. Filtro por estado.</td><td>4</td></tr>
+<tr><td><code>agenda</code></td><td><code>SplitView</code>: contactos a la izquierda, detalle con teléfono, email y notas a la derecha, «Llamar hoy» y KPIs de llamados.</td><td>4</td></tr>
 </tbody></table></div>
 <figure class="code"><figcaption>README.md · Presets</figcaption><pre><code>.\scripts\new-win7-app.ps1 -Name panel -Preset dashboard
 .\scripts\new-win7-app.ps1 -Name ajustes -Preset settings -Accent teal
@@ -933,7 +938,7 @@ let _drawer = CashDrawer::open();</code></pre>
 </section>
   <section id="blueprint">
   <h2>App declarativa</h2>
-  <p>Una app de gestión entera cabe en una función que devuelve un <code>Blueprint</code>. No hay <code>view</code>, ni handlers, ni persistencia: el motor arma la barra lateral, la tabla con búsqueda y orden, el alta/edición/baja con validación, los indicadores, los ajustes, la licencia y la actualización.</p>
+  <p>Una app de gestión entera cabe en una función que devuelve un <code>Blueprint</code>. No hay <code>view</code>, ni handlers, ni persistencia: el motor arma la barra lateral, la tabla con búsqueda y orden, el alta/edición/baja con validación, las relaciones entre entidades, los campos calculados, la importación y exportación CSV, los indicadores, los ajustes, la licencia y la actualización.</p>
   <figure class="code"><figcaption>templates/win7-app/presets/blueprint · main.rs (no se toca)</figcaption><pre><code>mod app;
 
 fn main() {
@@ -1033,7 +1038,7 @@ pub fn app() -&gt; Blueprint {
 
   <h3>Datos</h3>
   <p>Una tabla por entidad en <code>%APPDATA%&lt;app_key&gt;\datos</code>, en CSV con punto y coma y BOM para que Excel abra los acentos. La escritura es atómica: primero <code>.csv.tmp</code> con <code>sync_all</code>, después un rename sobre el archivo. Queda el <code>.bak</code> de la versión anterior. Un archivo roto se aparta como <code>.bad-1.csv</code> y la app avisa en vez de arrancar vacía. Un <code>.lock</code> abierto sin compartir impide que dos ventanas escriban la misma carpeta: la segunda abre en solo lectura, con las filas a la vista y los botones de edición apagados.</p>
-  <p>Agregar un campo no corre las columnas: la cabecera del CSV manda y la columna nueva se carga vacía. Los importes se guardan con dos decimales y se comparan como número.</p>
+  <p>Agregar un campo no corre las columnas: la cabecera del CSV manda y la columna nueva se carga vacía; salvo un campo calculado, que se resuelve al cargar si sus operandos tienen valor. Los importes se guardan con dos decimales y se comparan como número.</p>
   <p><b>Importar</b> lee <code>Documentos\&lt;app&gt;\exportados\&lt;entidad&gt;-para-importar.csv</code>. Con cabecera, cada campo busca su columna por etiqueta o clave, así el archivo puede venir en otro orden; sin cabecera se respeta el orden declarado. Las filas sin un obligatorio, con un único repetido o con una cuenta que no cierra se rechazan y el aviso dice cuántas entraron. La columna de un calculado puede venir vacía: la llena la cuenta.</p>
 
   <h3>Capturas para el agente</h3>
@@ -1170,26 +1175,26 @@ cargo build --release -p win7-verify
 <section id="changelog">
 <h2>Changelog</h2>
 <p>Últimos 20 commits de <code>git log --oneline</code> al generar este manual.</p>
-<ul><li><code>271deb7</code> rune-kit: declara los modulos vacios de crud declarativo, csv y autenticacion local</li>
-<li><code>e0badc3</code> rune-kit: declara los modulos de plataforma vacios (fechas, calendario, graficos, paleta, wizard, store, pos, i18n, licencia, instancia unica, alto contraste) para que cada uno crezca aislado</li>
-<li><code>4308464</code> presets: los seis salen con el kit modern; -Style win7 conserva el look clasico; el restaurant separa mesas y filas por fondo cuando el kit es plano y la tabla moderna respira</li>
-<li><code>0d07606</code> win7-verify: escenas modern, modern-dark, modern-controls, modern-typography y modern-settings sobre la misma vista; la tarjeta de la galeria no pinta hairline cuando el kit es plano</li>
-<li><code>9c0566c</code> rune-kit: kit modern (superficies sin borde, una elevacion, botones planos, chips tintados, tabla de 34 y barra de titulo a la izquierda); el flag sheen elige entre superficie esculpida y plana, y los componentes que dependian del borde o la sombra para tener forma lo resuelven por ese flag</li>
-<li><code>6f51edf</code> README: tabla medida de tamano y consumo (release 12,55 MB, -Lean 11,47 MB, win7-size 8,07 MB) verificada en la VM; botones primary/contrast/danger; presets en la tabla de arquitectura</li>
-<li><code>f926c06</code> presets: la accion principal usa Accent (Cobrar del restaurant, Agregar del crud) en vez de la variante Submit negra</li>
-<li><code>92e399b</code> rune-kit: el boton de peligro exige tinta con matiz de peligro, no solo tinta legible; en el tema oscuro pintaba neutro con texto blanco (identico a un boton normal). Nuevo test que falla sin el arreglo y dialog actualizado</li>
-<li><code>8255a62</code> rune-kit: variante Accent en Button (relleno bg_accent, tinta text_contrast); Button::accent, primary pasa a acento y el negro queda como Button::contrast; la galeria usa el componente en vez de fabricar el boton a mano</li>
-<li><code>7230ef4</code> presets: restaurant (12 mesas, pedido por mesa, cocina y caja, 9 tests y 800x600 verificado); el scaffold lo lista y el README lo documenta</li>
-<li><code>4a2a14f</code> win7-bench: el nombre del exe en la VM sale del archivo, no de -Package; borra el destino antes de copiar para que una copia fallida no mida la app vieja</li>
-<li><code>f07cf45</code> presets: crm (contactos, embudo, KPIs, notas y persistencia, 9 tests y 800x600 verificado); el scaffold lo lista y el README lo documenta</li>
-<li><code>b3a68e8</code> scripts: medicion real de arranque/RAM/CPU en la VM (win7-bench), precarga de cache por perfil y README con los tiempos medidos de compilacion</li>
-<li><code>11da543</code> rune: acepta el texto que llega como WM_CHAR sin tecla detras (SendInput KEYEVENTF_UNICODE, teclado en pantalla, voz); subclass en la ventana con filtro de scan code para no duplicar el tecleo real</li>
-<li><code>8ed8080</code> win7-verify: capturas de la primera corrida en CajaRapida-Win7 (claro, oscuro y persistencia tras reiniciar)</li>
-<li><code>f4a69f4</code> rune-kit: el cuerpo del Accordion lleva el mismo inset que Disclosure (7/8/12) para que una linea de texto no toque las reglas; test que lo mide en dos escalas</li>
-<li><code>caf361c</code> win7-verify: galeria completa en 6 pestanas (verificacion, galeria, tipografia, controles, ajustes con SettingsPanel persistente y movimiento con los 7 presets); 25 tests</li>
-<li><code>5dcc734</code> rune: El::focus_ring_within pinta un anillo por la caja mientras su hijo tiene el foco (focus-within, teclado y puntero, uno solo y sin deformarse fuera del rect); TextInput lo usa</li>
-<li><code>a2a497a</code> rune-kit: foco, teclado y estados en text_input, select, combobox, dialog, menu, toast y table; 26 tests nuevos y estados medidos a &gt;=3 niveles</li>
-<li><code>c071188</code> rune-kit: grilla tipografica en checkbox, switch, radio, notes y list; fuera 15.6, 13.2, 13.5, 12.2 y los pesos 430/480/500/560</li></ul>
+<ul><li><code>644f378</code> blueprint: arreglos de la inspeccion de link, calculado e importar</li>
+<li><code>7f0f196</code> blueprint: relaciones, campos calculados e importar CSV</li>
+<li><code>a782ca9</code> rune-kit: 19 paletas de degradado y modo Vercel para cambiar los colores de una app</li>
+<li><code>408b570</code> rune-soft: deteccion de GPU y superficie D3D11 para Windows 7</li>
+<li><code>3f99bec</code> rune-kit: cambiar de pantalla deja limpio el estado y el pie solo pagina cuando hay paginas</li>
+<li><code>d4eee13</code> rune-kit: la segunda instancia abre en solo lectura en vez de fallar con un error de Windows</li>
+<li><code>62c1d27</code> rune-kit: app declarativa con blueprint, repositorio atomico y generador -Preset blueprint</li>
+<li><code>38eaffd</code> Los errores de red y de permisos se explican en castellano</li>
+<li><code>48c3f62</code> Reutiliza el paquete ya bajado y no deja instalar mientras descarga</li>
+<li><code>c957514</code> Autoactualizacion instantanea: exe directo, prefetch y relanzado sin carrera</li>
+<li><code>c50d6a8</code> Arregla los defectos de la auditoria por lectura de los modulos nuevos</li>
+<li><code>5f66b93</code> licencia completa: emitir con script, leer al arrancar y avisar; la trampa de PowerShell 5.1 al AGENTS.md y al manual</li>
+<li><code>1e1a88a</code> Merge branch 'wt-license'</li>
+<li><code>4eeff46</code> Licencias: emision, estado al arrancar y aviso en la app</li>
+<li><code>afecc86</code> update: la funcion se llama check_for_update y el aviso dice Version con tilde</li>
+<li><code>11201ce</code> Merge branch 'wt-update'</li>
+<li><code>fc94dfd</code> rune-kit: autoactualizacion con manifiesto, aviso y update.ps1</li>
+<li><code>fbdea0d</code> test-all.ps1: un comando corre todos los gates y devuelve exit 1 si alguno falla</li>
+<li><code>ee0e04a</code> rune-kit: declara el modulo vacio de autoactualizacion</li>
+<li><code>c868fc4</code> manual: 164 APIs inventariadas con 182 firmas verificadas contra el archivo, y la licencia alineada con el codigo</li></ul>
 </section>
 </div></main>
 <script>

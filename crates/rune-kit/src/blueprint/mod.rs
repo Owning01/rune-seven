@@ -110,6 +110,9 @@ pub struct FormState {
     /// Un valor por campo, tal como se edito (sin normalizar).
     pub cells: Vec<String>,
     pub errors: Vec<Option<String>>,
+    /// El campo cuya lista de opciones esta abierta. El kit pinta el desplegable, pero quien
+    /// recuerda si esta abierto es la app: sin esto la lista no se abre nunca.
+    pub open_select: Option<usize>,
 }
 
 /// El tono de un aviso.
@@ -275,6 +278,13 @@ impl AppState {
                     let mut rows = table.align(&keys);
                     if rows.is_empty() && self.blueprint.seed && !entity.sample.is_empty() {
                         rows = entity.sample.iter().map(|row| row.iter().map(|c| (*c).to_owned()).collect()).collect();
+                        // Los ejemplos no escriben los calculados: salen de la cuenta, igual que al
+                        // guardar. Asi el ejemplo se ve consistente desde el primer arranque.
+                        for row in rows.iter_mut() {
+                            // Si una cuenta no cierra, el ejemplo deja el campo vacio: no impide
+                            // abrir la app.
+                            drop(entity.resolve_computed(row));
+                        }
                         seeded.push(index);
                     }
                     self.tables[index].rows = rows;
@@ -461,7 +471,7 @@ impl AppState {
         };
         let cells: Vec<String> = spec.fields.iter().map(|f| f.start()).collect();
         self.edits = cells.iter().map(TextEdit::new).collect();
-        self.form = Some(FormState { entity, row: None, cells, errors: vec![None; spec.fields.len()] });
+        self.form = Some(FormState { entity, row: None, cells, errors: vec![None; spec.fields.len()], open_select: None });
     }
 
     pub fn start_edit(&mut self, entity: usize, row: usize) {
@@ -488,7 +498,7 @@ impl AppState {
             })
             .collect();
         self.edits = cells.iter().map(TextEdit::new).collect();
-        self.form = Some(FormState { entity, row: Some(row), cells, errors: vec![None; spec.fields.len()] });
+        self.form = Some(FormState { entity, row: Some(row), cells, errors: vec![None; spec.fields.len()], open_select: None });
     }
 
     pub fn cancel_form(&mut self) {
@@ -507,6 +517,12 @@ impl AppState {
         let editing = form.row;
         let mut errors: Vec<Option<String>> = Vec::with_capacity(spec.fields.len());
         for (index, field) in spec.fields.iter().enumerate() {
+            // Un campo calculado no se escribe: lo resuelve commit_form con lo que haya en el resto
+            // del formulario. Validarlo como texto siempre daria "obligatorio".
+            if matches!(field.kind, FieldType::Computed(_)) {
+                errors.push(None);
+                continue;
+            }
             let raw = form.cells.get(index).cloned().unwrap_or_default();
             let value = field.normalize(&raw);
             let mut error = None;
@@ -560,12 +576,18 @@ impl AppState {
         let Some(spec) = self.blueprint.entities.get(form.entity) else {
             return false;
         };
-        let cells: Vec<String> = spec
+        let mut cells: Vec<String> = spec
             .fields
             .iter()
             .enumerate()
             .map(|(i, field)| field.normalize(form.cells.get(i).map(String::as_str).unwrap_or("")).unwrap_or_default())
             .collect();
+        // Los calculados se resuelven aca, con las celdas ya normalizadas: lo que se guarda es el
+        // resultado, no una formula que el usuario pueda romper.
+        if let Err(error) = spec.resolve_computed(&mut cells) {
+            self.banner = Some((Tone::Danger, error));
+            return false;
+        }
         match form.row {
             Some(row) if row < self.tables[form.entity].rows.len() => {
                 self.tables[form.entity].rows[row] = cells;
@@ -776,7 +798,7 @@ pub fn fold(text: &str) -> String {
 /// Compara dos celdas segun el tipo del campo: los importes por valor, las fechas por dia.
 fn compare(kind: FieldType, left: &str, right: &str) -> std::cmp::Ordering {
     match kind {
-        FieldType::Money => {
+        FieldType::Money | FieldType::Computed(_) => {
             let a = crate::parse_money(left).unwrap_or(0);
             let b = crate::parse_money(right).unwrap_or(0);
             a.cmp(&b)

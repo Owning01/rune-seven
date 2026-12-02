@@ -385,3 +385,173 @@ fn una_paleta_tine_la_app_y_el_error_lista_las_que_hay() {
     assert!(problems.iter().any(|p| p.contains("no-existe")), "nombra la que falta: {problems:?}");
     assert!(problems.iter().any(|p| p.contains("kyoto-dusk")), "y lista las que hay: {problems:?}");
 }
+
+/// Una app con dos entidades: facturas apuntan a clientes y calculan lo que salen.
+fn facturador() -> &'static Blueprint {
+    Box::leak(Box::new(
+        Blueprint::new("Facturación", (1100.0, 700.0))
+            .app_key("demo-facturas")
+            .entity(
+                Entity::new("clientes", "Clientes", "Cliente")
+                    .field(EntityField::text("nombre", "Nombre").required().unique())
+                    .sample(&[&["Ana"], &["Beto"]]),
+            )
+            .entity(
+                Entity::new("facturas", "Facturas", "Factura")
+                    .field(EntityField::text("numero", "Número").required())
+                    .field(EntityField::link("cliente", "Cliente", "clientes", "nombre").required())
+                    .field(EntityField::number("cantidad", "Cantidad"))
+                    .field(EntityField::money("precio", "Precio"))
+                    .field(EntityField::computed(
+                        "total",
+                        "Total",
+                        Computed::Product { a: "cantidad", b: "precio" },
+                    ))
+                    .sample(&[&["F-1", "Ana", "2", "1.500,00", ""]]),
+            )
+            .screen(Screen::list("clientes"))
+            .screen(Screen::list("facturas")),
+    ))
+}
+
+#[test]
+fn la_app_con_link_y_calculado_es_valida() {
+    let problems = facturador().check();
+    assert!(problems.is_empty(), "link y cuenta bien declarados: {problems:?}");
+}
+
+#[test]
+fn check_avisa_si_el_link_o_la_cuenta_apuntan_a_la_nada() {
+    let roto = Box::leak(Box::new(
+        Blueprint::new("Rota", (1100.0, 700.0))
+            .entity(
+                Entity::new("clientes", "Clientes", "Cliente")
+                    .field(EntityField::text("nombre", "Nombre")),
+            )
+            .entity(
+                Entity::new("facturas", "Facturas", "Factura")
+                    .field(EntityField::link("cliente", "Cliente", "proveedores", "nombre"))
+                    .field(EntityField::link("vendedor", "Vendedor", "clientes", "apodo"))
+                    .field(EntityField::text("texto", "Texto"))
+                    .field(EntityField::money("precio", "Precio"))
+                    .field(EntityField::computed(
+                        "total",
+                        "Total",
+                        Computed::Sum { a: "texto", b: "precio" },
+                    )),
+            )
+            .screen(Screen::list("facturas")),
+    ));
+    let problems = roto.check().join(" | ");
+    assert!(problems.contains("proveedores"), "la entidad que no existe: {problems}");
+    assert!(problems.contains("apodo"), "el campo que no existe del otro lado: {problems}");
+    assert!(problems.contains("no es un número"), "un operando de texto: {problems}");
+}
+
+#[test]
+fn el_ejemplo_resuelve_el_calculado_al_sembrar() {
+    let dir = temp_dir("computed-seed");
+    let state = AppState::open(facturador(), Some(dir.clone()));
+    let total = state.tables[1].rows.first().and_then(|r| r.get(4)).cloned().unwrap_or_default();
+    assert_eq!(total, "3.000,00", "2 × 1.500,00");
+    drop(state);
+    drop(std::fs::remove_dir_all(&dir));
+}
+
+#[test]
+fn el_link_guarda_el_texto_y_sobrevive_al_renombre() {
+    let dir = temp_dir("link");
+    let mut state = AppState::open(facturador(), Some(dir.clone()));
+    state.page = 1;
+    state.start_new(1);
+    {
+        let form = state.form.as_mut().expect("el alta se abre");
+        form.cells[0] = "F-2".to_owned();
+        form.cells[1] = "Ana".to_owned();
+        form.cells[2] = "3".to_owned();
+        form.cells[3] = "1.000,00".to_owned();
+    }
+    assert!(state.commit_form(), "guarda con link y total calculado");
+    let saved = state.tables[1].rows.last().cloned().unwrap_or_default();
+    assert_eq!(saved.get(1).map(String::as_str), Some("Ana"), "el link guarda el nombre");
+    assert_eq!(saved.get(4).map(String::as_str), Some("3.000,00"), "3 × 1.000,00");
+
+    // El cliente cambia de nombre: la factura conserva lo que decía.
+    state.page = 0;
+    state.start_edit(0, 0);
+    state.form.as_mut().expect("edición").cells[0] = "Ana María".to_owned();
+    assert!(state.commit_form(), "el renombre se guarda");
+    let old = state.tables[1].rows.last().cloned().unwrap_or_default();
+    assert_eq!(old.get(1).map(String::as_str), Some("Ana"), "la factura no cambió de cliente");
+    drop(state);
+    drop(std::fs::remove_dir_all(&dir));
+}
+
+#[test]
+fn importar_acepta_columnas_en_otro_orden_y_calcula_el_total() {
+    use super::actions::import_rows;
+
+    let spec = facturador().entity_named("facturas").expect("facturas existe");
+    let rows = vec![
+        ["Total", "Cliente", "Número", "Cantidad", "Precio"]
+            .map(str::to_owned)
+            .to_vec(),
+        // La columna del total viene vacía: la cuenta la llena.
+        ["", "Beto", "F-7", "2", "500,00"].map(str::to_owned).to_vec(),
+        // Sin número: la fila no entra.
+        ["", "Beto", "", "1", "500,00"].map(str::to_owned).to_vec(),
+    ];
+    let (accepted, rejected) = import_rows(spec, &[], &rows);
+    assert_eq!(rejected, 1, "la fila sin número se rechaza");
+    assert_eq!(accepted.len(), 1);
+    assert_eq!(accepted[0], vec!["F-7", "Beto", "2", "500,00", "1.000,00"]);
+}
+
+#[test]
+fn importar_no_duplica_un_campo_unico() {
+    use super::actions::import_rows;
+
+    let spec = facturador().entity_named("clientes").expect("clientes existe");
+    let existing = vec![vec!["Ana".to_owned()]];
+    let rows = vec![
+        vec!["Nombre".to_owned()],
+        vec!["Ana".to_owned()],
+        vec!["Carla".to_owned()],
+    ];
+    let (accepted, rejected) = import_rows(spec, &existing, &rows);
+    assert_eq!(rejected, 1, "Ana ya existe");
+    assert_eq!(accepted, vec![vec!["Carla".to_owned()]]);
+}
+
+#[test]
+fn el_formulario_ofrece_las_filas_del_otro_lado() {
+    use rune::{Env, Runtime};
+
+    let dir = temp_dir("link-options");
+    let mut state = AppState::open(facturador(), Some(dir.clone()));
+    state.page = 1;
+    state.start_new(1);
+    let mut rt = Runtime::new(state, super::view, (1100.0, 700.0), Env::new(false, 1.0));
+    rt.frame(0.0);
+    let els = rt.elements();
+    let texts: Vec<&str> = els.iter().filter_map(|e| e.text.as_deref()).collect();
+    assert!(texts.iter().any(|t| *t == "Cliente"), "el campo se rotula: {texts:?}");
+    // La caja del link está, y el total calculado se ve como resultado y no como entrada.
+    assert!(rt.presented("bp-link-box-cliente").is_some(), "la caja del link existe");
+    assert!(rt.presented("bp-computed-total").is_some(), "el calculado se muestra");
+    // La lista se abre al tocar el campo y elegir una fila la escribe en el formulario. Sin el
+    // estado de abierto en la app, el toque no mostraba nada.
+    tap(&mut rt, "bp-link-cliente-trigger");
+    assert!(rt.presented("bp-link-cliente-content").is_some(), "la lista de clientes se abre");
+    assert!(texts.iter().any(|t| *t == "Ana"), "las filas del otro lado son las opciones");
+    tap(&mut rt, "option0");
+    let cell = rt.state.form.as_ref().map(|f| f.cells[1].clone()).unwrap_or_default();
+    assert_eq!(cell, "Ana", "elegir una opción la deja en el campo");
+    assert!(
+        rt.state.form.as_ref().is_some_and(|f| f.open_select.is_none()),
+        "elegir cierra la lista"
+    );
+    drop(rt);
+    drop(std::fs::remove_dir_all(&dir));
+}
+

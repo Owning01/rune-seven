@@ -8,7 +8,7 @@ use std::path::PathBuf;
 
 use rune::{Key, KeyEvent, Tx};
 
-use super::{AppState, Tone};
+use super::{AppState, Entity, FieldType, Tone};
 
 /// Ctrl+N alta, Ctrl+S guardar, Ctrl+E exportar, Ctrl+I importar, Esc cerrar.
 pub fn on_key(state: &mut AppState, event: &KeyEvent, _tx: &mut Tx) -> bool {
@@ -123,34 +123,10 @@ impl AppState {
         let text = String::from_utf8_lossy(bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(&bytes))
             .replace("\r\n", "\n");
         let rows = crate::decode(&text, crate::guess_sep(&text));
-        let header = rows.first().is_some_and(|first| {
-            first.iter().any(|cell| spec.fields.iter().any(|f| cell == f.key || cell == f.label))
-        });
-        let mut added = 0usize;
-        let mut rejected = 0usize;
-        for source in rows.into_iter().skip(usize::from(header)) {
-            if source.iter().all(|cell| cell.trim().is_empty()) {
-                continue;
-            }
-            let mut cells = Vec::with_capacity(spec.fields.len());
-            let mut ok = true;
-            for (index, field) in spec.fields.iter().enumerate() {
-                let raw = source.get(index).map(String::as_str).unwrap_or("");
-                let value = field.normalize(raw);
-                if field.required && value.as_deref().unwrap_or("").trim().is_empty() {
-                    ok = false;
-                    break;
-                }
-                cells.push(value.unwrap_or_default());
-            }
-            if ok {
-                self.tables[entity].rows.push(cells);
-                added += 1;
-            } else {
-                rejected += 1;
-            }
-        }
+        let (accepted, rejected) = import_rows(spec, &self.tables[entity].rows, &rows);
+        let added = accepted.len();
         if added > 0 {
+            self.tables[entity].rows.extend(accepted);
             self.persist(entity);
             self.refresh(entity);
         }
@@ -182,4 +158,94 @@ impl AppState {
         }
         grid
     }
+}
+
+/// Convierte las filas de un CSV en filas validas de la entidad.
+///
+/// Con cabecera, cada campo busca su columna por etiqueta o clave: el archivo puede venir en otro
+/// orden, como lo exporte otra app. Sin cabecera se respeta el orden declarado. Los calculados
+/// salen de la cuenta y no del archivo. Devuelve las filas aceptadas y cuantas se rechazaron.
+pub fn import_rows(
+    spec: &Entity,
+    existing: &[Vec<String>],
+    rows: &[Vec<String>],
+) -> (Vec<Vec<String>>, usize) {
+    let header = rows.first().is_some_and(|first| {
+        first
+            .iter()
+            .any(|cell| spec.fields.iter().any(|f| cell == f.key || cell == f.label))
+    });
+    let columns: Vec<Option<usize>> = match rows.first() {
+        Some(first) if header => spec
+            .fields
+            .iter()
+            .map(|field| {
+                first
+                    .iter()
+                    .position(|cell| cell.trim() == field.key || cell.trim() == field.label)
+            })
+            .collect(),
+        _ => (0..spec.fields.len()).map(Some).collect(),
+    };
+    let mut accepted = Vec::new();
+    let mut rejected = 0usize;
+    let mut fresh: Vec<(usize, String)> = Vec::new();
+    for source in rows.iter().skip(usize::from(header)) {
+        if source.iter().all(|cell| cell.trim().is_empty()) {
+            continue;
+        }
+        let mut cells = Vec::with_capacity(spec.fields.len());
+        let mut ok = true;
+        for (index, field) in spec.fields.iter().enumerate() {
+            let raw = columns
+                .get(index)
+                .copied()
+                .flatten()
+                .and_then(|column| source.get(column))
+                .map(String::as_str)
+                .unwrap_or("");
+            let value = field.normalize(raw);
+            if field.required
+                && !matches!(field.kind, FieldType::Computed(_))
+                && value.as_deref().unwrap_or("").trim().is_empty()
+            {
+                ok = false;
+                break;
+            }
+            cells.push(value.unwrap_or_default());
+        }
+        // El calculado sale de la cuenta, no del archivo: la columna puede venir vacia.
+        if ok && spec.resolve_computed(&mut cells).is_err() {
+            ok = false;
+        }
+        if ok {
+            for (index, field) in spec.fields.iter().enumerate() {
+                if !field.unique {
+                    continue;
+                }
+                let Some(value) = cells.get(index).filter(|v| !v.trim().is_empty()) else {
+                    continue;
+                };
+                let repeated = existing.iter().any(|row| row.get(index) == Some(value))
+                    || fresh.iter().any(|(i, v)| *i == index && v == value);
+                if repeated {
+                    ok = false;
+                    break;
+                }
+            }
+        }
+        if ok {
+            for (index, field) in spec.fields.iter().enumerate() {
+                if field.unique
+                    && let Some(value) = cells.get(index).filter(|v| !v.trim().is_empty())
+                {
+                    fresh.push((index, value.clone()));
+                }
+            }
+            accepted.push(cells);
+        } else {
+            rejected += 1;
+        }
+    }
+    (accepted, rejected)
 }

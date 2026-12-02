@@ -379,7 +379,7 @@ mod csv;
 pub use auth::*;
 pub use crud::*;
 pub use csv::*;
-pub use blueprint::{Blueprint, BlueprintStyle, ChartSpec, CustomScreen, DashboardScreen, Entity, EntityField, FieldType, ListScreen, Metric, Screen, SettingsScreen};
+pub use blueprint::{Blueprint, BlueprintStyle, ChartSpec, Computed, CustomScreen, DashboardScreen, Entity, EntityField, FieldType, ListScreen, Metric, Screen, SettingsScreen};
 
 mod update;
 

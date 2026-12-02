@@ -236,6 +236,58 @@ impl Blueprint {
                 }
             }
         }
+        // Las relaciones y las cuentas se revisan en una segunda pasada, cuando ya se sabe que
+        // entidades hay: una factura puede apuntar a clientes declarados mas abajo.
+        for entity in &self.entities {
+            for field in &entity.fields {
+                match field.kind {
+                    FieldType::Link { entity: target, display } => {
+                        let Some(other) = self.entity_named(target) else {
+                            out.push(format!(
+                                "el campo «{}» de «{}» apunta a «{target}», que no es una entidad",
+                                field.label, entity.title
+                            ));
+                            continue;
+                        };
+                        if other.field_named(display).is_none() {
+                            out.push(format!(
+                                "el campo «{}» de «{}» muestra «{display}», que no es un campo de «{}»",
+                                field.label, entity.title, other.title
+                            ));
+                        }
+                    }
+                    FieldType::Computed(how) => {
+                        for operand in how.operands() {
+                            match entity.field_named(operand) {
+                                None => out.push(format!(
+                                    "el campo «{}» de «{}» calcula con «{operand}», que no es un campo",
+                                    field.label, entity.title
+                                )),
+                                Some(source) if matches!(source.kind, FieldType::Computed(_)) => {
+                                    out.push(format!(
+                                        "el campo «{}» de «{}» calcula con «{}», que también es calculado: escribí la cuenta completa",
+                                        field.label, entity.title, source.label
+                                    ));
+                                }
+                                Some(source)
+                                    if !matches!(
+                                        source.kind,
+                                        FieldType::Money | FieldType::Number
+                                    ) =>
+                                {
+                                    out.push(format!(
+                                        "el campo «{}» de «{}» calcula con «{}», que no es un número: marcá la cantidad como Number y el precio como Money",
+                                        field.label, entity.title, source.label
+                                    ));
+                                }
+                                Some(_) => {}
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
         let mut screens = Vec::new();
         for screen in &self.screens {
             if screens.contains(&screen.key()) {
@@ -359,6 +411,23 @@ impl Entity {
     }
 
     /// El campo con esa clave.
+    /// Resuelve los campos calculados de una fila, en el lugar, con las celdas que haya.
+    ///
+    /// Se llama al guardar y al sembrar los ejemplos: lo que se guarda es el resultado, no una
+    /// formula. Devuelve el primer error, con el nombre del campo.
+    pub fn resolve_computed(&self, cells: &mut [String]) -> Result<(), String> {
+        for (index, field) in self.fields.iter().enumerate() {
+            let FieldType::Computed(how) = field.kind else {
+                continue;
+            };
+            let value = how.value(self, cells)?;
+            if let Some(cell) = cells.get_mut(index) {
+                *cell = value;
+            }
+        }
+        Ok(())
+    }
+
     pub fn field_named(&self, key: &str) -> Option<&EntityField> {
         self.fields.iter().find(|f| f.key == key)
     }
@@ -383,6 +452,63 @@ pub enum FieldType {
     Bool,
     /// Una de las opciones declaradas.
     Choice(&'static [&'static str]),
+    /// Una de las filas de otra entidad.
+    ///
+    /// Guarda el texto de `display` tal como estaba al elegirlo: si la fila del otro lado se
+    /// renombra o se borra, esta conserva lo que decia. Una factura no cambia de cliente porque
+    /// el cliente cambio de nombre.
+    Link {
+        /// La clave de la entidad de donde salen las opciones.
+        entity: &'static str,
+        /// El campo que se muestra y se guarda.
+        display: &'static str,
+    },
+    /// Un numero que la app calcula al guardar; no se escribe a mano.
+    Computed(Computed),
+}
+
+/// Una cuenta entre dos campos de la misma fila.
+///
+/// Es un enum cerrado y no una expresion: el compilador ve los campos, el agente no puede
+/// escribir una formula rota, y el resultado se formatea como importe.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Computed {
+    /// `a` por `b` (cantidad por precio).
+    Product { a: &'static str, b: &'static str },
+    /// `a` mas `b`.
+    Sum { a: &'static str, b: &'static str },
+    /// `a` menos `b`.
+    Difference { a: &'static str, b: &'static str },
+}
+
+impl Computed {
+    /// Los dos campos que usa.
+    pub fn operands(&self) -> [&'static str; 2] {
+        match *self {
+            Self::Product { a, b } | Self::Sum { a, b } | Self::Difference { a, b } => [a, b],
+        }
+    }
+
+    /// El resultado como importe: `1.234,56`. Un operando vacio o ilegible cuenta como 0.
+    pub fn value(&self, entity: &Entity, cells: &[String]) -> Result<String, String> {
+        let number = |key: &str| {
+            let index = entity
+                .index_of(key)
+                .ok_or_else(|| format!("la cuenta usa «{key}», que no es un campo de «{}»", entity.title))?;
+            let raw = cells.get(index).map(String::as_str).unwrap_or("");
+            Ok::<i64, String>(crate::csv::parse_money(raw).unwrap_or(0))
+        };
+        let [a, b] = self.operands();
+        // Todo va en centavos, como el resto del kit: el producto de dos centavos se divide por
+        // 100 en i128 para que una cantidad grande no desborde.
+        let (a, b) = (number(a)?, number(b)?);
+        let result = match *self {
+            Self::Product { .. } => ((a as i128) * (b as i128) / 100).clamp(i64::MIN as i128, i64::MAX as i128) as i64,
+            Self::Sum { .. } => a.saturating_add(b),
+            Self::Difference { .. } => a.saturating_sub(b),
+        };
+        Ok(crate::csv::to_money(result))
+    }
 }
 
 /// Una columna: clave, etiqueta, tipo y reglas.
@@ -444,6 +570,16 @@ impl EntityField {
         EntityField::new(key, label, FieldType::Choice(options))
     }
 
+    /// Una de las filas de `entity`, mostrando y guardando su campo `display`.
+    pub fn link(key: &'static str, label: &'static str, entity: &'static str, display: &'static str) -> EntityField {
+        EntityField::new(key, label, FieldType::Link { entity, display })
+    }
+
+    /// Un importe que la app calcula al guardar.
+    pub fn computed(key: &'static str, label: &'static str, how: Computed) -> EntityField {
+        EntityField::new(key, label, FieldType::Computed(how))
+    }
+
     pub fn required(mut self) -> Self {
         self.required = true;
         self
@@ -478,7 +614,7 @@ impl EntityField {
     pub fn normalize(&self, raw: &str) -> Option<String> {
         let raw = raw.trim();
         match self.kind {
-            FieldType::Text => Some(raw.to_owned()),
+            FieldType::Text | FieldType::Link { .. } | FieldType::Computed(_) => Some(raw.to_owned()),
             FieldType::Number => {
                 let clean = raw.replace([' ', '\u{a0}'], "").replace(',', ".");
                 let parsed: f64 = clean.parse().ok()?;

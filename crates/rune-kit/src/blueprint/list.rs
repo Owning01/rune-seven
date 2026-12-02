@@ -8,7 +8,7 @@ use std::rc::Rc;
 
 use rune::{Align, El, ScrollSpec, Tx, col, row, text};
 
-use crate::{Button, Cell, Checkbox, Dialog, Entity, FieldType, Kit, Select, SortDir, Table, TableColumn, TableState, TextInput};
+use crate::{Button, Cell, Checkbox, Dialog, Entity, FieldType, Kit, Placement, Select, SortDir, Table, TableColumn, TableState, TextInput};
 
 use super::{AppState, FormState};
 
@@ -92,9 +92,19 @@ pub fn view(state: &AppState, entity: usize, k: &Kit, layers: &mut Vec<El>) -> E
     );
     bar = bar.child(
         Button::ghost("Exportar")
+            .disabled(state.read_only)
             .on_press(move |s: &mut AppState| s.export(entity))
             .build(k)
             .key("bp-export"),
+    );
+    bar = bar.child(
+        // El archivo se busca en la carpeta de documentos de la app: sin selector de archivos, el
+        // mismo lugar donde Exportar deja el suyo. Ctrl+I hace lo mismo.
+        Button::ghost("Importar")
+            .disabled(state.read_only)
+            .on_press(move |s: &mut AppState| s.import(entity))
+            .build(k)
+            .key("bp-import"),
     );
 
     let table = build_table(state, entity, k);
@@ -184,7 +194,9 @@ fn build_table(state: &AppState, entity: usize, k: &Kit) -> El {
             FieldType::Date => column.width(104.0),
             FieldType::Bool => column.width(84.0),
             FieldType::Choice(_) => column.width(if field.width > 0.0 { field.width * 260.0 } else { 140.0 }),
-            FieldType::Text => {
+            FieldType::Computed(_) => column.width(120.0).align(Align::End),
+            // Un link se lee como texto: el ancho se reparte como el de un campo de texto.
+            FieldType::Link { .. } | FieldType::Text => {
                 if field.width > 0.0 {
                     column.flex(field.width * 10.0)
                 } else {
@@ -240,6 +252,8 @@ fn cell_for(state: &AppState, entity: usize, spec: &Entity, i: usize, column: &s
     match field.kind {
         FieldType::Money | FieldType::Number => Cell::text(shown).mono(),
         FieldType::Bool | FieldType::Choice(_) | FieldType::Date => Cell::text(shown).muted(),
+        FieldType::Computed(_) => Cell::text(shown).mono(),
+        FieldType::Link { .. } => Cell::text(shown),
         FieldType::Text => Cell::text(shown),
     }
 }
@@ -301,8 +315,47 @@ fn confirm_delete(state: &AppState, entity: usize, index: usize, k: &Kit, layers
         .build(k, layers);
 }
 
+/// Abre o cierra la lista de un campo del formulario: solo una puede estar abierta.
+fn toggle_select(index: usize) -> impl Fn(&mut AppState) + 'static {
+    move |s: &mut AppState| {
+        if let Some(form) = s.form.as_mut() {
+            form.open_select = if form.open_select == Some(index) { None } else { Some(index) };
+        }
+    }
+}
+
+/// Cierra la lista abierta: un clic afuera o Escape.
+fn close_select(s: &mut AppState) {
+    if let Some(form) = s.form.as_mut() {
+        form.open_select = None;
+    }
+}
+
+/// Los valores distintos de `display` en `entity`: las opciones de un campo `Link`.
+fn link_options(state: &AppState, entity: &str, display: &str) -> Vec<String> {
+    let Some(target) = state.blueprint.entity_index(entity) else {
+        return Vec::new();
+    };
+    let Some(column) = state.blueprint.entities[target].index_of(display) else {
+        return Vec::new();
+    };
+    let mut values: Vec<String> = state.tables[target]
+        .rows
+        .iter()
+        .filter_map(|row| row.get(column))
+        .filter(|value| !value.trim().is_empty())
+        .cloned()
+        .collect();
+    values.sort();
+    values.dedup();
+    values
+}
+
 /// El formulario de alta o edicion, en un dialogo.
 pub fn form_dialog(state: &AppState, form: &FormState, k: &Kit, layers: &mut Vec<El>) {
+    // Las listas de los desplegables se montan despues del dialogo. Un overlay se ancla al
+    // elemento que ya existe antes que el, y el formulario se monta al final.
+    let mut menus: Vec<El> = Vec::new();
     let spec = &state.blueprint.entities[form.entity];
     let title = match form.row {
         Some(_) => format!("Editar {}", spec.singular.to_lowercase()),
@@ -345,14 +398,18 @@ pub fn form_dialog(state: &AppState, form: &FormState, k: &Kit, layers: &mut Vec
                     .label(field.label)
                     .current(Some(current.as_str()).filter(|c| !c.is_empty()))
                     .invalid(error.is_some())
+                    .open(form.open_select == Some(index))
+                    .on_toggle(toggle_select(index))
+                    .on_close(close_select)
                     .on_choose(move |s: &mut AppState, value: &str, _: &mut Tx| {
-                        if let Some(form) = s.form.as_mut()
-                            && let Some(cell) = form.cells.get_mut(index)
-                        {
-                            *cell = value.to_owned();
+                        if let Some(form) = s.form.as_mut() {
+                            form.open_select = None;
+                            if let Some(cell) = form.cells.get_mut(index) {
+                                *cell = value.to_owned();
+                            }
                         }
                     })
-                    .build(k, layers);
+                    .build(k, &mut menus);
                 // El desplegable del kit es texto suelto; en un formulario se lee como un campo
                 // más cuando lleva el mismo marco que los inputs.
                 row()
@@ -364,7 +421,82 @@ pub fn form_dialog(state: &AppState, form: &FormState, k: &Kit, layers: &mut Vec
                     .radius(k.radius.md)
                     .fill(k.c.bg_base)
                     .border(1.0, if error.is_some() { k.c.danger.border } else { k.c.border_base })
-                    .child(select.grow(1.0).key(format!("bp-select-{}", field.key)))
+                    // Sin renombrar: el desplegable se ancla al elemento por su propia clave.
+                    .child(select.grow(1.0))
+            }
+            FieldType::Link { entity, display } => {
+                let current = form.cells.get(index).cloned().unwrap_or_default();
+                let options = link_options(state, entity, display);
+                if options.is_empty() {
+                    // Sin filas del otro lado no hay nada que elegir: se dice que falta, en vez de
+                    // abrir una lista vacia.
+                    let target = state
+                        .blueprint
+                        .entity_named(entity)
+                        .map(|e| e.title)
+                        .unwrap_or(entity);
+                    row()
+                        .key(format!("bp-link-empty-{}", field.key))
+                        .w_full()
+                        .h(34.0)
+                        .px(10.0)
+                        .center_y()
+                        .radius(k.radius.md)
+                        .fill(k.c.layer_02)
+                        .child(
+                            text(format!("Todavía no hay {}", target.to_lowercase()))
+                                .font(k.ty.ui_compact)
+                                .color(k.c.text_faint),
+                        )
+                } else {
+                    let select = Select::new(format!("bp-link-{}", field.key), &options)
+                        .width(9999.0)
+                        // La lista mide lo mismo que el campo y arranca en su borde izquierdo:
+                        // los nombres largos se leen enteros.
+                        .list_width(470.0)
+                        .placement(Placement::BottomStart)
+                        .label(field.label)
+                        .placeholder(format!("Elegir {}", field.label.to_lowercase()))
+                        .current(Some(current.as_str()).filter(|c| !c.is_empty()))
+                        .invalid(error.is_some())
+                        .open(form.open_select == Some(index))
+                        .on_toggle(toggle_select(index))
+                        .on_close(close_select)
+                        .on_choose(move |s: &mut AppState, value: &str, _: &mut Tx| {
+                            if let Some(form) = s.form.as_mut() {
+                                form.open_select = None;
+                                if let Some(cell) = form.cells.get_mut(index) {
+                                    *cell = value.to_owned();
+                                }
+                            }
+                        })
+                        .build(k, &mut menus);
+                    row()
+                        .key(format!("bp-link-box-{}", field.key))
+                        .w_full()
+                        .h(34.0)
+                        .px(6.0)
+                        .center_y()
+                        .radius(k.radius.md)
+                        .fill(k.c.bg_base)
+                        .border(1.0, if error.is_some() { k.c.danger.border } else { k.c.border_base })
+                        .child(select.grow(1.0).w_full())
+                }
+            }
+            FieldType::Computed(how) => {
+                // No se escribe: se ve el resultado con las celdas de ahora.
+                let value = how.value(spec, &form.cells).unwrap_or_else(|error| error);
+                row()
+                    .key(format!("bp-computed-{}", field.key))
+                    .w_full()
+                    .h(34.0)
+                    .px(10.0)
+                    .center_y()
+                    .radius(k.radius.md)
+                    .fill(k.c.layer_02)
+                    .child(row().gap(8.0).center_y()
+                        .child(text(value).font(k.ty.ui_medium).color(k.c.text_base))
+                        .child(text("calculado").font(k.ty.small).color(k.c.text_faint)))
             }
             kind => {
                 let placeholder = match (field.hint, kind) {
@@ -429,11 +561,14 @@ pub fn form_dialog(state: &AppState, form: &FormState, k: &Kit, layers: &mut Vec
                 .key("bp-form-save"),
         );
 
+    // El alto del cuerpo sale del alto declarado de la ventana: un formulario largo entra entero
+    // en una ventana alta y scrollea en una chica, sin pasarse nunca del borde.
+    let cap = (state.blueprint.size.1 - 240.0).clamp(300.0, 520.0);
     let scroll = col()
         .key("bp-form-scroll")
         .w_full()
         .gap(14.0)
-        .max_h(430.0)
+        .max_h(cap)
         .scroll(ScrollSpec { stick_bottom: false })
         .scroll_edge_fade(14.0)
         .child(body);
@@ -445,4 +580,5 @@ pub fn form_dialog(state: &AppState, form: &FormState, k: &Kit, layers: &mut Vec
         .on_close(|s: &mut AppState| s.cancel_form())
         .child(col().key("bp-form-inner").w_full().gap(18.0).px(16.0).pb(16.0).child(scroll).child(actions))
         .build(k, layers);
+    layers.extend(menus);
 }

@@ -33,6 +33,8 @@ pub struct Select {
     name: Option<String>,
     open: bool,
     invalid: bool,
+    /// Ancho de la lista desplegable; vacio deja el del kit (160 a 368).
+    list_width: Option<f32>,
     state: State,
     appearance: SelectAppearance,
     highlighted: Option<String>,
@@ -54,6 +56,7 @@ impl Select {
             name: None,
             open: false,
             invalid: false,
+            list_width: None,
             state: State::Rest,
             appearance: SelectAppearance::Inline,
             highlighted: None,
@@ -122,6 +125,12 @@ impl Select {
         if d {
             self.state = State::Disabled;
         }
+        self
+    }
+    /// El ancho de la lista abierta. Sirve cuando las opciones son nombres largos y el campo es
+    /// ancho: sin esto la lista mide 160 y corta el texto que hay que elegir.
+    pub fn list_width(mut self, w: f32) -> Self {
+        self.list_width = Some(w);
         self
     }
     /// The trigger's press (open or close the listbox).
@@ -228,8 +237,8 @@ impl Select {
                 // Modal, so a reader hears a dialog: it's named as the select is.
                 .label(self.name.clone().unwrap_or_else(|| self.placeholder.clone()))
                 .focus_return(&anchor_key)
-                .min_w(160.0)
-                .max_w(368.0)
+                .min_w(self.list_width.unwrap_or(160.0))
+                .max_w(self.list_width.unwrap_or(368.0))
                 .radius(6.0)
                 .fill(c.layer_01)
                 .child(

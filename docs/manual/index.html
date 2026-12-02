@@ -940,7 +940,7 @@ fn main() {
     rune_kit::handle_relaunch();
     rune_kit::blueprint::run(app::app());
 }</code></pre></figure>
-  <figure class="code"><figcaption>src/app.rs · todo lo que se escribe a mano</figcaption><pre><code>use rune_kit::{Blueprint, BlueprintStyle, ChartSpec, Entity, EntityField, Metric, Screen, Win7Accent};
+  <figure class="code"><figcaption>src/app.rs · todo lo que se escribe a mano</figcaption><pre><code>use rune_kit::{Blueprint, BlueprintStyle, ChartSpec, Computed, Entity, EntityField, Metric, Screen, Win7Accent};
 
 const ACCENT: Win7Accent = Win7Accent::Cobalt;
 
@@ -961,7 +961,10 @@ pub fn app() -&gt; Blueprint {
         .entity(
             Entity::new("facturas", "Facturas", "Factura")
                 .field(EntityField::text("numero", "Número").required().unique())
-                .field(EntityField::money("total", "Total"))
+                .field(EntityField::link("cliente", "Cliente", "clientes", "nombre").required())
+                .field(EntityField::number("cantidad", "Cantidad"))
+                .field(EntityField::money("precio", "Precio"))
+                .field(EntityField::computed("total", "Total", Computed::Product { a: "cantidad", b: "precio" }))
                 .field(EntityField::date("fecha", "Fecha"))
                 .field(EntityField::choice("estado", "Estado", &amp;["Emitida", "Cobrada", "Anulada"]))
                 .order_by("fecha")
@@ -987,7 +990,10 @@ pub fn app() -&gt; Blueprint {
   <tr><td><code>EntityField::date(key, label)</code></td><td><code>AAAA-MM-DD</code>; rechaza el 30 de febrero.</td><td>En gris; el alta arranca con la fecha de hoy.</td></tr>
   <tr><td><code>EntityField::boolean(key, label)</code></td><td><code>true</code> / <code>false</code>.</td><td>Un <code>Checkbox</code> en el formulario, Sí/No en la tabla.</td></tr>
   <tr><td><code>EntityField::choice(key, label, &amp;[..])</code></td><td>Una de las opciones declaradas; otra entrada no entra.</td><td>Un <code>Select</code> con marco, como los demás campos.</td></tr>
+  <tr><td><code>EntityField::link(key, label, entidad, campo)</code></td><td>El texto de un campo de otra entidad, como estaba al elegirlo. Si esa fila se renombra o se borra, esta conserva lo que decía.</td><td>Un <code>Select</code> con las filas del otro lado; vacío avisa que todavía no hay.</td></tr>
+  <tr><td><code>EntityField::computed(key, label, cuenta)</code></td><td>El resultado de la cuenta, con dos decimales. No se escribe: lo resuelve la app al guardar.</td><td>A la derecha, en mono, con la marca «calculado» en el formulario.</td></tr>
   </tbody></table></div>
+  <p>Las cuentas son un enum cerrado, no una fórmula en texto: <code>Computed::Product { a: "cantidad", b: "precio" }</code>, <code>Computed::Sum</code> y <code>Computed::Difference</code>. Los dos operandos van en centavos y multiplican en <code>i128</code>, así una cantidad grande no desborda. <code>check()</code> avisa si el link apunta a una entidad o un campo que no existen, y si la cuenta usa un campo de texto o un calculado.</p>
   <div class="tscroll"><table><thead><tr><th>Método</th><th>Qué hace</th></tr></thead><tbody>
   <tr><td><code>.required()</code></td><td>No se puede guardar vacío. El diálogo dice "obligatorio".</td></tr>
   <tr><td><code>.unique()</code></td><td>No se repite en otra fila; al editar no se compara contra sí misma.</td></tr>
@@ -1019,7 +1025,7 @@ pub fn app() -&gt; Blueprint {
 
   <h3>Pantallas</h3>
   <div class="tscroll"><table><thead><tr><th>Pantalla</th><th>Qué trae</th></tr></thead><tbody>
-  <tr><td><code>Screen::list("facturas")</code></td><td>Búsqueda sin acentos ni mayúsculas, orden por clic, paginación, alta/edición en diálogo, baja con confirmación y exportación a CSV.</td></tr>
+  <tr><td><code>Screen::list("facturas")</code></td><td>Búsqueda sin acentos ni mayúsculas, orden por clic, paginación, alta/edición en diálogo, baja con confirmación, <b>Exportar</b> e <b>Importar</b> CSV.</td></tr>
   <tr><td><code>Screen::dashboard(key, title)</code></td><td>Tarjetas con <code>Metric::count</code>, <code>::sum</code>, <code>::average</code> y <code>::count_where</code>, más un gráfico de barras por mes con <code>ChartSpec::bars(entidad, campo, fecha)</code>.</td></tr>
   <tr><td><code>Screen::settings("Ajustes")</code></td><td>Tema, carpeta de datos y, si se declaran, <code>.update(url_del_version.txt)</code> con <code>Autoupdate</code> y <code>.license(secreto)</code> con el aviso de licencia.</td></tr>
   <tr><td><code>Screen::custom("kiosco", "Kiosco", view)</code></td><td>Una pantalla escrita a mano que convive con las demás: recibe <code>&amp;AppState</code> y devuelve un <code>El</code>.</td></tr>
@@ -1028,6 +1034,7 @@ pub fn app() -&gt; Blueprint {
   <h3>Datos</h3>
   <p>Una tabla por entidad en <code>%APPDATA%&lt;app_key&gt;\datos</code>, en CSV con punto y coma y BOM para que Excel abra los acentos. La escritura es atómica: primero <code>.csv.tmp</code> con <code>sync_all</code>, después un rename sobre el archivo. Queda el <code>.bak</code> de la versión anterior. Un archivo roto se aparta como <code>.bad-1.csv</code> y la app avisa en vez de arrancar vacía. Un <code>.lock</code> abierto sin compartir impide que dos ventanas escriban la misma carpeta: la segunda abre en solo lectura, con las filas a la vista y los botones de edición apagados.</p>
   <p>Agregar un campo no corre las columnas: la cabecera del CSV manda y la columna nueva se carga vacía. Los importes se guardan con dos decimales y se comparan como número.</p>
+  <p><b>Importar</b> lee <code>Documentos\&lt;app&gt;\exportados\&lt;entidad&gt;-para-importar.csv</code>. Con cabecera, cada campo busca su columna por etiqueta o clave, así el archivo puede venir en otro orden; sin cabecera se respeta el orden declarado. Las filas sin un obligatorio, con un único repetido o con una cuenta que no cierra se rechazan y el aviso dice cuántas entraron. La columna de un calculado puede venir vacía: la llena la cuenta.</p>
 
   <h3>Capturas para el agente</h3>
   <figure class="code"><figcaption>dev-win7.ps1 o el exe directo</figcaption><pre><code># Una captura por pantalla, sin abrir ventana

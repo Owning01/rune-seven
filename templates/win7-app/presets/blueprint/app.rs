@@ -6,7 +6,7 @@
 //!
 //! `new-win7-app.ps1 -Accent` reescribe la línea de `ACCENT` y `-Style` la de `style`.
 
-use rune_kit::{Blueprint, BlueprintStyle, ChartSpec, Entity, EntityField, Metric, Screen, Win7Accent};
+use rune_kit::{Blueprint, BlueprintStyle, ChartSpec, Computed, Entity, EntityField, Metric, Screen, Win7Accent};
 
 /// Acento del kit: `cobalt`, `emerald`, `amber`, `crimson`, `slate`, `violet` o `teal`.
 const ACCENT: Win7Accent = Win7Accent::Cobalt;
@@ -32,16 +32,21 @@ pub fn app() -> Blueprint {
         .entity(
             Entity::new("facturas", "Facturas", "Factura")
                 .field(EntityField::text("numero", "Número").required().unique())
-                .field(EntityField::text("cliente", "Cliente").required().width(0.3))
-                .field(EntityField::money("total", "Total"))
+                // La factura guarda el nombre del cliente como estaba al emitirla: si después se
+                // corrige el cliente, la factura vieja sigue diciendo lo mismo que el papel.
+                .field(EntityField::link("cliente", "Cliente", "clientes", "nombre").required().width(0.28))
+                .field(EntityField::number("cantidad", "Cantidad").width(0.1))
+                .field(EntityField::money("precio", "Precio").width(0.14))
+                // La cuenta la hace la app al guardar; la columna del ejemplo va vacía.
+                .field(EntityField::computed("total", "Total", Computed::Product { a: "cantidad", b: "precio" }))
                 .field(EntityField::date("fecha", "Fecha"))
                 .field(EntityField::choice("estado", "Estado", &["Emitida", "Cobrada", "Anulada"]))
                 .order_by("fecha")
                 .feminine()
                 .sample(&[
-                    &["A-0001", "Panadería La Espiga", "125.000,00", "2026-01-08", "Cobrada"],
-                    &["A-0002", "Ferretería Norte", "84.300,00", "2026-02-11", "Emitida"],
-                    &["A-0003", "Estudio Ríos", "212.750,00", "2026-03-04", "Emitida"],
+                    &["A-0001", "Panadería La Espiga", "10", "12.500,00", "", "2026-01-08", "Cobrada"],
+                    &["A-0002", "Ferretería Norte", "3", "28.100,00", "", "2026-02-11", "Emitida"],
+                    &["A-0003", "Estudio Ríos", "2", "106.375,00", "", "2026-03-04", "Emitida"],
                 ]),
         )
         .screen(Screen::list("facturas"))

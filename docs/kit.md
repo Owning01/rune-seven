@@ -1,12 +1,12 @@
-# rune-kit
+﻿# rune-kit
 
 Generic, themable components for Rune, with the names, variants, sizes and states of
 `@opencode/ui`, so screens port from the Solid app by name. Components read only semantic
 tokens from a `Kit`; a theme supplies them. Nothing here is OpenCode-specific.
 
-![gallery, light](../../demo/kit/index-light.png) ![gallery, dark](../../demo/kit/index-dark.png)
+![gallery, light]](../../demo/kit/index-light.png) ![gallery, dark]](../../demo/kit/index-dark.png)
 
-## The split (PLAN.md §7)
+## The split (PLAN.md Â§7)
 
 | Crate | Holds | Knows about OpenCode? |
 |---|---|---|
@@ -17,7 +17,7 @@ tokens from a `Kit`; a theme supplies them. Nothing here is OpenCode-specific.
 
 Why the token schema lives in the kit, not the core: the core already has themes as data
 (`rune::Theme`, any named tokens). The kit is the layer that decides which semantic roles
-components need (button elevation, overlay hover, depth sheen, …); a theme crate fills them.
+components need (button elevation, overlay hover, depth sheen, â€¦); a theme crate fills them.
 Another brand writes another theme crate; no component changes.
 
 ## Use
@@ -103,14 +103,14 @@ attributed `TextEdit` marks, paragraph blocks and per-frame syntax highlights, a
 `TextEdit::rich()` for formatting keys and rich paste; see
 [`examples/rich_editor.rs`](examples/rich_editor.rs)):
 
-![rich editor](../../demo/kit/rich-editor.png)
+![rich editor]](../../demo/kit/rich-editor.png)
 
 `k.selection()` is the selection highlight TextInput and TextArea draw. Pass it to Rune's
 selectable text so a selected command line looks like a selected field:
 `text(cmd).selectable(true).selection_color(k.selection())`. `rune-text--selectable-help` in the
 gallery shows both, with an icon button explained by `.help`.
 
-Button (10 variants × 3 sizes × 5 states), IconButton, Switch (compact, standard), Checkbox,
+Button (10 variants Ã— 3 sizes Ã— 5 states), IconButton, Switch (compact, standard), Checkbox,
 RadioGroup/RadioItem, TextInput, TextArea, TextField (older), Field, Select (inline and field
 triggers, grouped), Popover, Menu (compact and standard, checkbox/radio items, submenus,
 context menus via `.at(x, y)`), Tooltip (compact, standard, large), HoverCard, Toast and
@@ -174,7 +174,7 @@ SplitView::new(main)
 - `PaneState::new(width).range(min, max)` is the app's: widths clamp and round, dragging a
   pane's inner edge resizes it, a double-click resets it, and dragging below half the minimum
   collapses it. Panes open and close on `k.motion.disclosure` (shorter for narrow panes) and
-  snap under Reduce Motion. `shell::is_sidebar_toggle(ev)` matches ⇧⌘B (and ⌃⌘S on macOS);
+  snap under Reduce Motion. `shell::is_sidebar_toggle(ev)` matches â‡§âŒ˜B (and âŒƒâŒ˜S on macOS);
   call it from `AppSpec::on_key`.
 - A 48 point band across the top drags the window. Its leading end clears the traffic lights
   (`Cx::titlebar_inset`, 0 in full screen), and the sidebar's toggle sits past them. Place the
@@ -229,16 +229,16 @@ SidebarRow::new(&x.title).height(45.0).avatar(avatar(x)).subtitle(&x.project)
 
 `cargo run -p rune-kit --example shell` shows a mock app (`-- virtual` for 5,000 rows).
 
-![The shell, light](../../demo/kit/shell-light.png)
+![The shell, light]](../../demo/kit/shell-light.png)
 
-![The closed sidebar peeking over the content](../../demo/kit/shell-peek.png)
+![The closed sidebar peeking over the content]](../../demo/kit/shell-peek.png)
 
 For full-window screens in the same window (a settings page or lock screen), `shell::Page`
 shares `SplitView`'s toolbar height, traffic-light clearance, window-drag band and framed
 content card so switching screens matches pixel for pixel:
 `Page::new(content).title("Settings").leading(back).trailing(lock).titlebar_inset(cx.titlebar_inset()).build(&kit)`.
 
-![A full-window shell Page, light and dark](../../demo/kit/shell-page.png)
+![A full-window shell Page, light and dark]](../../demo/kit/shell-page.png)
 
 To move a hand-built sidebar over, keep its rows' data and selection, replace the column, its
 scroll and focus group with `Sidebar`, each row with a `SidebarRow` keyed by the item's id, and
@@ -264,7 +264,7 @@ opens, selects and scrolls to a row, so a tree can follow an editor or a diff. R
 `treeitem` with their level, open state and selection. 50,000 files scroll at 0.4 ms a frame
 (p50) and 4 ms when rows mount (p95); building the model takes about 35 ms
 (`cargo test --profile perf -p rune-kit --test tree -- --ignored --nocapture`).
-[Light](../../demo/kit/tree-light.png) and [dark](../../demo/kit/tree-dark.png) stills:
+[Light]](../../demo/kit/tree-light.png) and [dark]](../../demo/kit/tree-dark.png) stills:
 `cargo run -p rune-kit --example tree`.
 
 **Table** reads the app's rows through `Table::new(get, get_mut, len, row_id)` and keeps
@@ -277,7 +277,7 @@ shows its whole text as a tooltip. `zebra(true)` stripes rows. The keys are the 
 Up and Down, Home, End, Return (`on_open`), and in a multi-select table Shift and Cmd-A. Roles
 are `grid`, `row`, `columnheader` and `gridcell`. 100,000 rows scroll at 0.4 ms a frame (p50)
 and 3.4 ms when rows mount (p95) (`--test table`).
-[Light](../../demo/kit/table-light.png) and [dark](../../demo/kit/table-dark.png) stills:
+[Light]](../../demo/kit/table-light.png) and [dark]](../../demo/kit/table-dark.png) stills:
 `cargo run -p rune-kit --example table`. `MarkdownStyle::table_like(&TableStyle::from_kit(k))`
 draws Markdown tables with the same font, padding and rules.
 
@@ -306,7 +306,7 @@ source each time, and earlier blocks stay mounted.
   `SyntaxTheme` that follows the kit's light or dark theme; override one with
   `syntax(Syntax::Keyword, color)`, all with `syntax_theme(theme)`, or turn colouring off with
   `syntax_highlight(false)`. Tabs in code line up at four-column stops and copy as tabs.
-  [Light](../../demo/kit/markdown-code-light.png) and [dark](../../demo/kit/markdown-code-dark.png)
+  [Light]](../../demo/kit/markdown-code-light.png) and [dark]](../../demo/kit/markdown-code-dark.png)
   stills: the gallery's `rune-markdown--code` scene.
 - **Your own highlighter.** `Markdown::highlight(|lang, code| ...)` replaces the built-in one:
   it gets the fence's language as written (`None` for none) and returns
@@ -373,7 +373,7 @@ DiffView::new(|s: &App| &s.diff, |s: &mut App| &mut s.diff)
   four-column stops and copy as tabs.
 - **Unchanged ranges** between hunks fold into a row that opens 20 lines up, 20 down, or all
   (`expand`). A parsed patch has no whole files, so only diffs built from two texts have folds that open.
-- **Files** have a header with the path, a rename arrow, +/− counts, a collapse chevron and
+- **Files** have a header with the path, a rename arrow, +/âˆ’ counts, a collapse chevron and
   an app slot (`header_actions`). The header of the file in view sticks to the top.
 - **Annotations** are the app's widgets under a line, keyed by file, side and line, such as
   review comments. Rows grow to fit them.
@@ -392,8 +392,8 @@ DiffView::new(|s: &App| &s.diff, |s: &mut App| &mut s.diff)
   --test diff diff_50k_time -- --ignored --nocapture` measures it.
 
 `cargo run -p rune-kit --example diff` shows a five-file review with a comment and a folded
-range; stills: [unified](../../demo/kit/diff-unified-light.png) and
-[split](../../demo/kit/diff-split-dark.png).
+range; stills: [unified]](../../demo/kit/diff-unified-light.png) and
+[split]](../../demo/kit/diff-split-dark.png).
 
 ## Checking against Storybook
 
@@ -401,7 +401,7 @@ range; stills: [unified](../../demo/kit/diff-unified-light.png) and
 OPENCODE=<path to an opencode checkout> scripts/kit-diff.py [--only button,switch] [--schemes light]
 ```
 
-Renders every gallery scene and the Storybook story of the same id at 2× (Chromium from the
+Renders every gallery scene and the Storybook story of the same id at 2Ã— (Chromium from the
 OpenCode checkout's Playwright, Rune headless), and writes `perf/kit-diff/<story>/<scheme>/`
 `web.png`, `rune.png`, `diff.png`, `side.png`, plus `report.md` / `report.json`. See the
 script's docstring for setup. `scripts/kit/rects.mjs <story-id>` prints the web layout rects
@@ -410,16 +410,16 @@ of a story for matching.
 Regenerate the theme from the same Storybook build:
 
 ```sh
-OPENCODE=… node themes/opencode/tools/theme.mjs > themes/opencode/assets/theme.json
+OPENCODE=â€¦ node themes/opencode/tools/theme.mjs > themes/opencode/assets/theme.json
 python3 themes/opencode/tools/icons.py $OPENCODE/packages/ui/src/icons > themes/opencode/src/icons.rs
 ```
 
-## Comparison (lavapipe vs headless Chromium, 2×)
+## Comparison (lavapipe vs headless Chromium, 2Ã—)
 
-Side by sides (web | Rune | amplified difference): [button states](../../demo/kit/side-ui-button--all-states-light.png),
-[rich menu](../../demo/kit/side-ui-menu--rich-dark.png), [grouped select](../../demo/kit/side-ui-select--grouped-light.png),
-[text inputs](../../demo/kit/side-ui-text-input--states-light.png), [toast](../../demo/kit/side-ui-toast--all-examples-light.png),
-[card](../../demo/kit/side-components-card--warning-dark.png). Run `scripts/kit-diff.py` for
+Side by sides (web | Rune | amplified difference): [button states]](../../demo/kit/side-ui-button--all-states-light.png),
+[rich menu]](../../demo/kit/side-ui-menu--rich-dark.png), [grouped select]](../../demo/kit/side-ui-select--grouped-light.png),
+[text inputs]](../../demo/kit/side-ui-text-input--states-light.png), [toast]](../../demo/kit/side-ui-toast--all-examples-light.png),
+[card]](../../demo/kit/side-components-card--warning-dark.png). Run `scripts/kit-diff.py` for
 current per-story scores.
 
 Known differences, and why:

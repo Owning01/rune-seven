@@ -2,6 +2,14 @@
 
 Rune para **Windows 7 SP1** y equipos viejos. Sin DX12, sin Vulkan, sin Redistributable de VC++. Copiás la plantilla, previsualizás en segundos, auditás y empaquetás.
 
+## Origen
+
+`runew7` parte de [Rune](https://github.com/anomalyco/rune), el framework de interfaces nativas en Rust de **Anomaly**. La idea se mantiene: el agente describe la app y obtiene una UI nativa, sin webview ni HTML.
+
+La diferencia es el alcance. Rune apunta a cualquier plataforma; `runew7` apunta **solo** a apps de escritorio para Windows 7 SP1 y equipos viejos. Ese piso decide el resto: rasterizado por CPU + GDI, sin DX12 ni Vulkan, sin Redistributable de VC++, un solo exe.
+
+`crates/rune` es el motor de Anomaly (MIT, ver `LICENSE`). Lo propio de este repo vive en `crates/rune-kit` (componentes y kits), `crates/rune-soft` (backend de dibujo), `crates/rune-win7-build` (compatibilidad), la plantilla y los scripts.
+
 ## Manual
 
 **[Abrir el manual](MANUAL.html)** — o doble clic en `MANUAL.html`, en la raíz del repo.

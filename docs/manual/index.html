@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Manual de runew7</title>
+<title>Manual de Rune Seven</title>
 <style>
 :root{--bg:#F7F8FA;--card:#FFFFFF;--text:#17181A;--muted:#5A6472;--line:#E2E6EB;--code:#F2F4F7;--accent:#0D67CA;--accent-soft:#E8F0FA;--nav:#FFFFFF;--shadow:0 1px 2px rgba(20,30,45,.05)}
 :root[data-theme="dark"]{--bg:#14161A;--card:#1D2026;--text:#EDF0F4;--muted:#A5AFBC;--line:#313741;--code:#242932;--accent:#7CB2F2;--accent-soft:#1B2B3D;--nav:#191C21;--shadow:none}
@@ -70,7 +70,7 @@ a:focus-visible,button:focus-visible,input:focus-visible{outline:2px solid var(-
 <body>
 <a class="skip" href="#inicio">Saltar al contenido</a>
 <nav id="nav">
-<p class="brand">runew7</p>
+<p class="brand">Rune Seven</p>
 <p class="sub">Manual · Windows 7 SP1</p>
 <input id="q" type="search" placeholder="Filtrar secciones" aria-label="Filtrar secciones">
 <button id="theme" type="button">Modo oscuro</button>
@@ -91,7 +91,7 @@ a:focus-visible,button:focus-visible,input:focus-visible{outline:2px solid var(-
 </nav>
 <main><div class="wrap">
 <section id="inicio">
-<h1>runew7</h1>
+<h1>Rune Seven</h1>
 <p class="lead">Rune para Windows 7 SP1 y equipos viejos. Sin DX12, sin Vulkan, sin Redistributable de VC++. Copiás la plantilla, previsualizás en segundos, auditás y empaquetás.</p>
 <div class="cards">
 <div class="card"><b>Rust</b><span class="small">Un solo workspace, siete crates propios.</span></div>
@@ -1142,7 +1142,7 @@ prefs.save(&amp;storage)?;</code></pre></figure>
 <h2>Para agentes</h2>
 <h3>Reglas del repo</h3>
 <ul>
-<li>No tocar <code>crates/rune</code>. Es el workspace de Rune base; runew7 es independiente.</li>
+<li>No tocar <code>crates/rune</code>. Es el workspace de Rune base; Rune Seven es independiente.</li>
 <li>Cada agente trabaja en su territorio de archivos. No editar archivos asignados a otro agente.</li>
 <li>Correr los gates por paquete: <code>cargo test -p &lt;paquete&gt;</code> y <code>cargo clippy -p &lt;paquete&gt; --lib --no-deps -- -D warnings</code>.</li>
 <li>No medir un gate mientras otro agente escribe en el mismo árbol: produce falsos positivos en tests, goldens y compilación. Esperar a que el árbol esté quieto.</li>

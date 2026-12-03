@@ -1,5 +1,5 @@
 <div align="center">
-  <img src="docs/readme/banner.svg" alt="runew7" width="100%">
+  <img src="docs/readme/banner.svg" alt="Rune Seven" width="100%">
 </div>
 
 <p align="center">
@@ -64,7 +64,7 @@ Same code, two kits: a 2026 look or Windows 7 fidelity.
 
 ## Why it runs on Windows 7
 
-| Stock Rune needs | runew7 |
+| Stock Rune needs | Rune Seven |
 | :--- | :--- |
 | DX12 or Vulkan | CPU rasterizer (`rune-soft`) and a GDI presenter |
 | `vcruntime140.dll` | Static CRT, zero redistributables |
@@ -73,8 +73,8 @@ Same code, two kits: a 2026 look or Windows 7 fidelity.
 
 ## Origin
 
-`runew7` starts from [Rune](https://github.com/anomalyco/rune), **Anomaly**'s native UI framework for Rust, and narrows it to a single goal: **Windows 7 SP1** and old machines. Rune's engine is MIT and lives in `crates/rune`; this repo's own work is in `crates/rune-kit` (components and kits), `crates/rune-soft` (drawing) and `crates/rune-win7-build` (compatibility).
+Rune Seven starts from [Rune](https://github.com/anomalyco/rune), **Anomaly**'s native UI framework for Rust, and narrows it to a single goal: **Windows 7 SP1** and old machines. Rune's engine is MIT and lives in `crates/rune`; this repo's own work is in `crates/rune-kit` (components and kits), `crates/rune-soft` (drawing) and `crates/rune-win7-build` (compatibility).
 
 ## Docs
 
-**[Component manual](https://owning01.github.io/runew7/manual/)** — real signatures, tokens for both kits, presets and recipes. It is the source of truth for the API.
+**[Component manual](https://owning01.github.io/rune-seven/manual/)** — real signatures, tokens for both kits, presets and recipes. It is the source of truth for the API.

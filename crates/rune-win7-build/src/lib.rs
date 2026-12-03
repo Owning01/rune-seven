@@ -33,9 +33,13 @@
 //! - El recurso RT_VERSION con VS_VERSION_INFO: FileVersion, ProductName,
 //!   CompanyName, FileDescription y LegalCopyright.
 //!
+//! Los objetos YY-Thunks viven comprimidos en
+//! `vendor/yy-thunks/<arch>/YY_Thunks_for_Win7.obj.gz` y se descomprimen a
+//! `OUT_DIR` antes de enlazarlos.
+//!
 //! Todo se genera en Rust puro desde el propio build.rs: no se invoca rc.exe ni
-//! cvtres.exe, y el crate mantiene cero dependencias externas. Por eso no hay
-//! decodificador de PNG: para un icono propio se usa un .ico ya compilado con
+//! cvtres.exe, y la única dependencia es flate2, también en Rust puro. Por eso
+//! no hay decodificador de PNG: para un icono propio se usa un .ico ya compilado con
 //! icon_ico, o el icono procedural con un acento de color propio.
 
 mod coff_res;
@@ -43,6 +47,7 @@ mod ico;
 mod manifest;
 mod version;
 
+use std::io::Read;
 use std::path::{Path, PathBuf};
 
 /// Subsistema del ejecutable final.
@@ -256,19 +261,14 @@ impl Win7Build {
         let version = format!("{}.{:02}", self.os_version.0, self.os_version.1);
 
         if self.thunks {
-            let thunk = Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("vendor")
-                .join("yy-thunks")
-                .join(thunk_dir)
-                .join("YY_Thunks_for_Win7.obj");
-            if thunk.is_file() {
-                println!("cargo:rustc-link-arg={}", thunk.display());
-                println!("cargo:rerun-if-changed={}", thunk.display());
-            } else {
-                println!(
-                    "cargo:warning=rune-win7-build: falta el objeto YY-Thunks: {}",
-                    thunk.display()
-                );
+            match cfg("OUT_DIR") {
+                Some(out_dir) => match unpack_thunk(thunk_dir, Path::new(&out_dir)) {
+                    Ok(thunk) => println!("cargo:rustc-link-arg={}", thunk.display()),
+                    Err(message) => println!("cargo:warning=rune-win7-build: {message}"),
+                },
+                None => println!(
+                    "cargo:warning=rune-win7-build: OUT_DIR no está definido; no se enlazaron los YY-Thunks"
+                ),
             }
         }
 
@@ -402,6 +402,40 @@ impl Win7Build {
 /// Equivalente a Win7Build::new().apply().
 pub fn setup() {
     Win7Build::new().apply();
+}
+
+/// Descomprime el objeto YY-Thunks vendorado y devuelve la ruta a enlazar.
+///
+/// La copia vive en `OUT_DIR/yy-thunks/<arch>/` y solo se reescribe cuando
+/// cambia el tamaño del objeto descomprimido.
+fn unpack_thunk(arch: &str, out_dir: &Path) -> Result<PathBuf, String> {
+    let source = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("vendor")
+        .join("yy-thunks")
+        .join(arch)
+        .join("YY_Thunks_for_Win7.obj.gz");
+    println!("cargo:rerun-if-changed={}", source.display());
+    let compressed = std::fs::read(&source)
+        .map_err(|error| format!("falta el objeto YY-Thunks: {}: {error}", source.display()))?;
+    let mut decoder = flate2::read::GzDecoder::new(compressed.as_slice());
+    let mut bytes = Vec::new();
+    decoder
+        .read_to_end(&mut bytes)
+        .map_err(|error| format!("objeto YY-Thunks corrupto: {}: {error}", source.display()))?;
+    if bytes.is_empty() {
+        return Err(format!("objeto YY-Thunks vacío: {}", source.display()));
+    }
+    let directory = out_dir.join("yy-thunks").join(arch);
+    std::fs::create_dir_all(&directory)
+        .map_err(|error| format!("no se pudo crear {}: {error}", directory.display()))?;
+    let target = directory.join("YY_Thunks_for_Win7.obj");
+    let current =
+        std::fs::metadata(&target).is_ok_and(|metadata| metadata.len() == bytes.len() as u64);
+    if !current {
+        std::fs::write(&target, &bytes)
+            .map_err(|error| format!("no se pudo escribir {}: {error}", target.display()))?;
+    }
+    Ok(target)
 }
 
 /// Convierte un texto de versión en cuatro componentes numéricos.

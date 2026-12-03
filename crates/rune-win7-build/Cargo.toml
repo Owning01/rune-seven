@@ -6,6 +6,7 @@ license.workspace = true
 description = "One-line build.rs helper for Rune Windows 7 apps: YY-Thunks (x64/x86), Subsystem 6.01, and pure-Rust Win7 ComCtl32 v6 manifest embedding."
 
 [dependencies]
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
 
 [lints]
 workspace = true

@@ -12,7 +12,7 @@
 //! de ahí se derivan el degradado y el borde. El tamaño por defecto incluye
 //! 48x48, 32x32 y 16x16 para que el Explorador de Windows 7 elija el adecuado.
 //!
-//! No hay decodificador de PNG: el crate mantiene cero dependencias externas.
+//! No hay decodificador de PNG: el icono se arma en Rust puro.
 //! Para íconos propios se usa un `.ico` ya compilado con `icon_ico(path)`.
 
 /// Una imagen dentro de un `.ico`.

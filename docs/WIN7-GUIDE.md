@@ -63,14 +63,14 @@ Resultado: el `.exe` no importa `d3d12.dll`, `dxgi.dll`, `dcomp.dll` ni `vulkan-
 
 ### 2.2 YY-Thunks para APIs posteriores a Win7
 
-Rust ≥ 1.78 enlaza símbolos que no existen en Win7 limpio: `WaitOnAddress`, `WakeByAddress*`, `ProcessPrng` y `GetSystemTimePreciseAsFileTime`. `rune-win7-build` enlaza el objeto oficial **YY-Thunks v1.2.3**, vendado en:
+Rust ≥ 1.78 enlaza símbolos que no existen en Win7 limpio: `WaitOnAddress`, `WakeByAddress*`, `ProcessPrng` y `GetSystemTimePreciseAsFileTime`. `rune-win7-build` enlaza el objeto oficial **YY-Thunks v1.2.3**, vendado comprimido en gzip:
 
 ```
-crates/rune-win7-build/vendor/yy-thunks/x64/YY_Thunks_for_Win7.obj
-crates/rune-win7-build/vendor/yy-thunks/x86/YY_Thunks_for_Win7.obj
+crates/rune-win7-build/vendor/yy-thunks/x64/YY_Thunks_for_Win7.obj.gz
+crates/rune-win7-build/vendor/yy-thunks/x86/YY_Thunks_for_Win7.obj.gz
 ```
 
-El `build.rs` de la plantilla llama a `Win7Build::apply()`, que emite `cargo:rustc-link-arg=<objeto>` y `cargo:rerun-if-changed=<objeto>` solo para Windows + MSVC + x64/x86. En otros destinos no hace nada.
+El `build.rs` de la plantilla llama a `Win7Build::apply()`, que descomprime el `.gz` a `OUT_DIR/yy-thunks/<arch>/YY_Thunks_for_Win7.obj` y emite `cargo:rustc-link-arg=<objeto>` y `cargo:rerun-if-changed=<.gz>` solo para Windows + MSVC + x64/x86. En otros destinos no hace nada.
 
 ### 2.3 CRT estático
 

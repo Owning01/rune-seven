@@ -666,10 +666,15 @@ mod tests {
 
     #[test]
     fn vendor_objects_exist_and_have_coff_signature() {
+        use std::io::Read;
+
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("vendor/yy-thunks");
         for (dir, machine) in [("x64", 0x8664u16), ("x86", 0x014cu16)] {
-            let path = root.join(dir).join("YY_Thunks_for_Win7.obj");
-            let bytes = std::fs::read(&path).unwrap();
+            let path = root.join(dir).join("YY_Thunks_for_Win7.obj.gz");
+            let compressed = std::fs::read(&path).unwrap();
+            let mut decoder = flate2::read::GzDecoder::new(compressed.as_slice());
+            let mut bytes = Vec::new();
+            decoder.read_to_end(&mut bytes).unwrap();
             assert!(bytes.len() > 1_000_000, "objeto demasiado pequeño: {path:?}");
             assert_eq!(u16_at(&bytes, 0), machine, "firma COFF inválida: {path:?}");
             assert!(u16_at(&bytes, 2) > 0, "sin secciones: {path:?}");

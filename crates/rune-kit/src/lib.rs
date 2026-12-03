@@ -353,7 +353,6 @@ mod date;
 mod high_contrast;
 mod i18n;
 mod license;
-mod pos;
 mod single_instance;
 mod store;
 mod wizard;
@@ -362,8 +361,10 @@ pub use calendar::*;
 pub use chart::*;
 pub use command_palette::*;
 pub use date::*;
+pub use high_contrast::{apply as apply_high_contrast, HighContrast};
 pub use i18n::*;
 pub use license::*;
+pub use single_instance::{claim_instance, focus_instance, Instance};
 pub use store::*;
 pub use wizard::*;
 

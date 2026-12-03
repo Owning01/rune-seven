@@ -1,5 +1,5 @@
 <div align="center">
-  <img src="docs/readme/banner.svg" alt="runew7" width="100%">
+  <img src="docs/readme/banner-es.svg" alt="runew7" width="100%">
 </div>
 
 <p align="center">

@@ -1,0 +1,10 @@
+[package]
+name = "rune-crash"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "Minidumps locales en Windows para diagnosticar cierres inesperados: filtro de excepciones no controladas y notas de panico, sin dependencias."
+
+[lints]
+workspace = true

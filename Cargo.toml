@@ -13,6 +13,7 @@ members = [
     "crates/rune-kit",
     "crates/rune-mermaid",
     "crates/rune-taffy",
+    "crates/rune-crash",
     "themes/opencode",
     "examples/hello",
     "examples/todo",

@@ -86,6 +86,7 @@ a:focus-visible,button:focus-visible,input:focus-visible{outline:2px solid var(-
 <li data-t="app declarativa blueprint"><a href="#blueprint">App declarativa</a></li>
 <li data-t="recetas"><a href="#recetas">Recetas</a></li>
 <li data-t="para agentes"><a href="#agentes">Para agentes</a></li>
+<li data-t="herramientas depuración"><a href="#herramientas">Herramientas</a></li>
 <li data-t="changelog"><a href="#changelog">Changelog</a></li>
 </ul>
 </nav>
@@ -1172,29 +1173,57 @@ cargo build --release -p win7-verify
 <tr><td><code>PLAN.md</code></td><td>Diagnóstico técnico, arquitectura y fases.</td></tr>
 </tbody></table></div>
 </section>
+<section id="herramientas">
+<h2>Herramientas de depuración</h2>
+<p>Cuatro piezas que no cambian la estética de la app y resuelven los problemas que aparecen recién en la máquina del cliente.</p>
+
+<h3>Inspector de árbol</h3>
+<p><code>dev-win7.ps1 -Tree</code> escribe <code>&lt;snap&gt;.tree.json</code> al lado del PNG: cada nodo con su rect, rol, fill, color, texto y estado de foco. El visor <code>docs/devtools/tree.html</code> lo dibuja sin instalar nada: abrís el archivo en el navegador y arrastrás el JSON y el PNG.</p>
+<figure class="code"><figcaption>scripts · inspectar un layout sin abrir la app</figcaption><pre><code>.\scripts\dev-win7.ps1 -Package mi-app -Tree
+start docs\devtools\tree.html</code></pre></figure>
+<p>El filtro busca por key, rol o texto; «Solo con key» oculta los nodos anónimos para ver la estructura. Al elegir un nodo se muestran sus propiedades y su caja se resalta sobre la captura.</p>
+
+<h3>Una sola instancia</h3>
+<p><code>claim_instance</code> crea un mutex <code>Local\</code> por sesión; <code>focus_instance</code> restaura y trae al frente la ventana que ya corre, buscándola por título. Si el proceso muere, Windows libera el mutex: no quedan archivos ni bloqueos.</p>
+<figure class="code"><figcaption>src/main.rs · arranque típico de una app de escritorio</figcaption><pre><code>match rune_kit::claim_instance("mi-app") {
+    Some(_instance) =&gt; app.run(),
+    None =&gt; {
+        rune_kit::focus_instance("Mi App");
+    }
+}</code></pre></figure>
+
+<h3>Alto contraste de Windows</h3>
+<p><code>HighContrast::system()</code> lee <code>SPI_GETHIGHCONTRAST</code> y los colores del esquema; <code>apply_high_contrast</code> devuelve el kit con fondo, texto, bordes y acento del sistema, sin sombras y con la tinta del acento calculada por luminancia.</p>
+<figure class="code"><figcaption>src/main.rs · respetar el modo del sistema</figcaption><pre><code>let k = rune_kit::apply_high_contrast(&amp;kit, &amp;rune_kit::HighContrast::system());</code></pre></figure>
+
+<h3>Minidumps</h3>
+<p><code>rune_crash::install</code> escribe <code>&lt;app&gt;-&lt;pid&gt;-&lt;utc&gt;.dmp</code> con <code>MiniDumpWriteDump</code> cuando el proceso muere por una excepción, y un <code>.txt</code> con mensaje y ubicación cuando el que falla es un <code>panic!</code>. <code>dbghelp.dll</code> se carga desde <code>System32</code>, así que funciona en Windows 7 sin instalar nada.</p>
+<figure class="code"><figcaption>src/main.rs · dump local en %LOCALAPPDATA%</figcaption><pre><code>let dir = std::env::var("LOCALAPPDATA").unwrap_or_else(|_| ".".into());
+let _ = rune_crash::install(std::path::Path::new(&amp;dir).join("Mi App").join("dumps"));</code></pre></figure>
+</section>
 <section id="changelog">
 <h2>Changelog</h2>
 <p>Últimos 20 commits de <code>git log --oneline</code> al generar este manual.</p>
-<ul><li><code>644f378</code> blueprint: arreglos de la inspeccion de link, calculado e importar</li>
+<ul><li><code>d5be965</code> rune-kit: README de 29 lineas; el detalle queda en docs/kit.md</li>
+<li><code>64108c0</code> rune-crash: minidumps locales para diagnosticar cierres en campo</li>
+<li><code>089d9de</code> win7-build: YY-Thunks comprimidos, 10 MB menos de clon</li>
+<li><code>91e9a5d</code> rune-kit: instancia unica y alto contraste de Windows</li>
+<li><code>8dd4a66</code> marca: Rune Seven, y el repo pasa a rune-seven</li>
+<li><code>2ccfedf</code> pages: inicio del sitio y banner en espanol</li>
+<li><code>1255e18</code> pages: .nojekyll para servir docs/ tal cual</li>
+<li><code>81308f0</code> readme: version visual en ingles y espanol, con capturas nuevas</li>
+<li><code>d508d15</code> readme: origen en Rune de Anomaly y alcance Windows 7</li>
+<li><code>32da52b</code> plan: fuera PLAN.md, el plan maestro ya no sirve</li>
+<li><code>248e71b</code> agents: cuatro lineas, y el gate sin banderas</li>
+<li><code>8c6dff1</code> manual: presets completos, changelog real y el calculado al cargar</li>
+<li><code>644f378</code> blueprint: arreglos de la inspeccion de link, calculado e importar</li>
 <li><code>7f0f196</code> blueprint: relaciones, campos calculados e importar CSV</li>
 <li><code>a782ca9</code> rune-kit: 19 paletas de degradado y modo Vercel para cambiar los colores de una app</li>
 <li><code>408b570</code> rune-soft: deteccion de GPU y superficie D3D11 para Windows 7</li>
 <li><code>3f99bec</code> rune-kit: cambiar de pantalla deja limpio el estado y el pie solo pagina cuando hay paginas</li>
 <li><code>d4eee13</code> rune-kit: la segunda instancia abre en solo lectura en vez de fallar con un error de Windows</li>
 <li><code>62c1d27</code> rune-kit: app declarativa con blueprint, repositorio atomico y generador -Preset blueprint</li>
-<li><code>38eaffd</code> Los errores de red y de permisos se explican en castellano</li>
-<li><code>48c3f62</code> Reutiliza el paquete ya bajado y no deja instalar mientras descarga</li>
-<li><code>c957514</code> Autoactualizacion instantanea: exe directo, prefetch y relanzado sin carrera</li>
-<li><code>c50d6a8</code> Arregla los defectos de la auditoria por lectura de los modulos nuevos</li>
-<li><code>5f66b93</code> licencia completa: emitir con script, leer al arrancar y avisar; la trampa de PowerShell 5.1 al AGENTS.md y al manual</li>
-<li><code>1e1a88a</code> Merge branch 'wt-license'</li>
-<li><code>4eeff46</code> Licencias: emision, estado al arrancar y aviso en la app</li>
-<li><code>afecc86</code> update: la funcion se llama check_for_update y el aviso dice Version con tilde</li>
-<li><code>11201ce</code> Merge branch 'wt-update'</li>
-<li><code>fc94dfd</code> rune-kit: autoactualizacion con manifiesto, aviso y update.ps1</li>
-<li><code>fbdea0d</code> test-all.ps1: un comando corre todos los gates y devuelve exit 1 si alguno falla</li>
-<li><code>ee0e04a</code> rune-kit: declara el modulo vacio de autoactualizacion</li>
-<li><code>c868fc4</code> manual: 164 APIs inventariadas con 182 firmas verificadas contra el archivo, y la licencia alineada con el codigo</li></ul>
+<li><code>38eaffd</code> Los errores de red y de permisos se explican en castellano</li></ul>
 </section>
 </div></main>
 <script>

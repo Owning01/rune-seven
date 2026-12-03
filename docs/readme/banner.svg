@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="300" viewBox="0 0 1280 300" role="img" aria-label="runew7 — native desktop apps for Windows 7 SP1">
+  <defs>
+    <pattern id="dots" width="32" height="32" patternUnits="userSpaceOnUse">
+      <circle cx="1" cy="1" r="1" fill="#171c24"/>
+    </pattern>
+    <radialGradient id="glow" cx="0.86" cy="0.18" r="0.55">
+      <stop offset="0" stop-color="#2f6fe4" stop-opacity="0.16"/>
+      <stop offset="1" stop-color="#2f6fe4" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="1280" height="300" fill="#0b0d10"/>
+  <rect width="1280" height="300" fill="url(#dots)"/>
+  <rect width="1280" height="300" fill="url(#glow)"/>
+  <text x="96" y="168" font-family="Segoe UI, -apple-system, Helvetica, Arial, sans-serif" font-size="112" font-weight="700" letter-spacing="-5" fill="#f2f5f9">runew7</text>
+  <rect x="96" y="206" width="1088" height="1" fill="#1f2630"/>
+  <text x="96" y="252" font-family="Segoe UI, -apple-system, Helvetica, Arial, sans-serif" font-size="19" font-weight="600" letter-spacing="4.5" fill="#8892a0">NATIVE DESKTOP APPS FOR WINDOWS 7 SP1</text>
+  <text x="1184" y="252" text-anchor="end" font-family="Segoe UI, -apple-system, Helvetica, Arial, sans-serif" font-size="17" fill="#5d6673">CPU + GDI · single exe · 0 % idle</text>
+</svg>
